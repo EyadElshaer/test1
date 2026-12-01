@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireAdmin, logAdminAudit } from "@/lib/auth";
 import { extractConfigurations } from "@/lib/configurations";
-import { isValidId, sanitizeString, sanitizeText } from "@/lib/sanitizer";
+import { isValidId, sanitizeString, sanitizeText, sanitizeSafeUrl } from "@/lib/sanitizer";
+import { getClientIp } from "@/lib/security";
 
 export async function GET(
   req: Request,
@@ -99,6 +100,65 @@ export async function PUT(
 
     const discountPercent = orig > 0 && sale < orig ? Math.round(((orig - sale) / orig) * 100) : 0;
 
+    const ALLOWED_AVAILABILITY = new Set(["IN_STOCK", "OUT_OF_STOCK", "PRE_ORDER", "ON_REQUEST"]);
+    const safeAvailability =
+      typeof availability === "string" && ALLOWED_AVAILABILITY.has(availability)
+        ? availability
+        : undefined;
+
+    const parsedStock =
+      stockQuantity === undefined || stockQuantity === null || stockQuantity === ""
+        ? undefined
+        : parseInt(String(stockQuantity), 10);
+    const safeStock =
+      parsedStock !== undefined && Number.isFinite(parsedStock) && parsedStock >= 0
+        ? parsedStock
+        : undefined;
+
+    const parsedDisplayOrder =
+      displayOrder === undefined || displayOrder === null || displayOrder === ""
+        ? undefined
+        : parseInt(String(displayOrder), 10);
+    const safeDisplayOrder =
+      parsedDisplayOrder !== undefined && Number.isFinite(parsedDisplayOrder)
+        ? parsedDisplayOrder
+        : undefined;
+
+    const sanitizedImages: Array<{ url: string; altText: string }> | undefined = Array.isArray(images)
+      ? images
+        .map((img: any) => {
+          const rawUrl = typeof img === "string" ? img : img?.url;
+          const safeUrl = sanitizeSafeUrl(rawUrl, { allowRelative: true });
+          if (!safeUrl) return null;
+          return {
+            url: safeUrl,
+            altText:
+              typeof img === "object" && img?.altText
+                ? sanitizeString(String(img.altText), 200)
+                : sanitizeString(title, 200),
+          };
+        })
+        .filter((x): x is { url: string; altText: string } => x !== null)
+      : undefined;
+
+    const sanitizedConfigs = Array.isArray(configurations)
+      ? configurations
+        .filter((c: any) => c && typeof c === "object" && typeof c.name === "string" && c.name.trim())
+        .map((c: any, idx: number) => {
+          const cfgOrig = Number(c.originalPrice);
+          const cfgSale = c.salePrice !== undefined && c.salePrice !== "" ? Number(c.salePrice) : cfgOrig;
+          const cfgStock = c.stockQuantity !== undefined && c.stockQuantity !== "" ? parseInt(String(c.stockQuantity), 10) : undefined;
+          return {
+            ...c,
+            id: typeof c.id === "string" && c.id.trim() ? c.id.trim() : `cfg-${idx + 1}`,
+            name: sanitizeString(c.name, 120),
+            originalPrice: Number.isFinite(cfgOrig) && cfgOrig >= 0 ? cfgOrig : orig,
+            salePrice: Number.isFinite(cfgSale) && cfgSale >= 0 ? cfgSale : orig,
+            ...(Number.isFinite(cfgStock as number) && (cfgStock as number) >= 0 ? { stockQuantity: cfgStock } : {}),
+          };
+        })
+      : undefined;
+
     const updated = await prisma.$transaction(async (tx: any) => {
       const prod = await tx.product.update({
         where: { id },
@@ -119,73 +179,81 @@ export async function PUT(
           deliveryInstructions: deliveryInstructions
             ? sanitizeText(deliveryInstructions, 5000)
             : null,
-          availability: availability || "IN_STOCK",
-          stockQuantity: Math.max(0, parseInt(stockQuantity) || 999),
+          ...(safeAvailability !== undefined ? { availability: safeAvailability } : {}),
+          ...(safeStock !== undefined ? { stockQuantity: safeStock } : {}),
           isFeatured: Boolean(isFeatured),
           isPublished: Boolean(isPublished),
-          isArchived: isArchived !== undefined ? Boolean(isArchived) : false,
-          displayOrder: parseInt(displayOrder) || 0,
+          ...(isArchived !== undefined ? { isArchived: Boolean(isArchived) } : {}),
+          ...(safeDisplayOrder !== undefined ? { displayOrder: safeDisplayOrder } : {}),
         },
       });
 
-      if (Array.isArray(images)) {
-        await tx.productImage.deleteMany({ where: { productId: id } });
-        for (let idx = 0; idx < images.length; idx++) {
-          const img = images[idx];
-          await tx.productImage.create({
-            data: {
-              productId: id,
-              url: typeof img === "string" ? img : img.url,
-              altText: img.altText || prod.title,
-              isPrimary: idx === 0,
-              displayOrder: idx,
-            },
-          });
-        }
-      }
+        if (sanitizedImages !== undefined) {
+          await tx.productImage.deleteMany({ where: { productId: id } });
+            for (let idx = 0; idx < sanitizedImages.length; idx++) {
+              const img = sanitizedImages[idx];
+              await tx.productImage.create({
+                data: {
+                  productId: id,
+                  url: img.url,
+                  altText: img.altText || prod.title,
+                  isPrimary: idx === 0,
+                  displayOrder: idx,
+                },
+              });
+            }
+          }
 
-      if (Array.isArray(attributes)) {
-        await tx.productAttributeValue.deleteMany({
-          where: {
-            productId: id,
-            attributeKey: { not: "configurations" },
-          },
-        });
-        for (const attr of attributes) {
-          if (attr.attributeKey && attr.value && attr.attributeKey !== "configurations") {
-            await tx.productAttributeValue.create({
-              data: {
+          if (Array.isArray(attributes)) {
+            await tx.productAttributeValue.deleteMany({
+              where: {
                 productId: id,
-                attributeKey: attr.attributeKey,
-                value: attr.value,
+                attributeKey: { not: "configurations" },
               },
             });
+            for (const attr of attributes) {
+              if (attr.attributeKey && attr.value && attr.attributeKey !== "configurations") {
+                await tx.productAttributeValue.create({
+                  data: {
+                    productId: id,
+                    attributeKey: attr.attributeKey,
+                    value: attr.value,
+                  },
+                });
+              }
+            }
           }
-        }
-      }
 
-      if (configurations !== undefined) {
-        await tx.productAttributeValue.deleteMany({
-          where: { productId: id, attributeKey: "configurations" },
-        });
-        if (Array.isArray(configurations) && configurations.length > 0) {
-          await tx.productAttributeValue.create({
-            data: {
-              productId: id,
-              attributeKey: "configurations",
-              value: JSON.stringify(configurations),
-            },
-          });
-        }
-      }
+            if (sanitizedConfigs !== undefined) {
+              await tx.productAttributeValue.deleteMany({
+                where: { productId: id, attributeKey: "configurations" },
+              });
+                if (sanitizedConfigs.length > 0) {
+                  await tx.productAttributeValue.create({
+                    data: {
+                      productId: id,
+                      attributeKey: "configurations",
+                      value: JSON.stringify(sanitizedConfigs),
+                    },
+                  });
+                }
+              }
 
-      return prod;
-    });
+              return prod;
+            });
 
-    await logAdminAudit(admin.id, "PRODUCT_UPDATED", `Product updated: ${updated.title} (${updated.id})`);
+    await logAdminAudit(
+      admin.id,
+      "PRODUCT_UPDATED",
+      `Product updated: ${updated.title} (${updated.id})`,
+      getClientIp(req)
+    );
 
     return NextResponse.json({ success: true, product: updated });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "P2002") {
+      return NextResponse.json({ error: "A product with this slug already exists." }, { status: 409 });
+    }
     console.error("Failed to update product:", error);
     return NextResponse.json({ error: "Failed to update product." }, { status: 500 });
   }

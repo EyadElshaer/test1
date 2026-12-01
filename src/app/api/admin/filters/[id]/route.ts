@@ -17,12 +17,16 @@ export async function PUT(
       return NextResponse.json({ error: "Invalid filter ID." }, { status: 400 });
     }
     const { label, filterType, displayOrder, isActive, categoryId, options } = await req.json();
+    const cleanLabel = typeof label === "string" ? sanitizeString(label, 100) : "";
+    if (!cleanLabel) {
+      return NextResponse.json({ error: "Filter label is required." }, { status: 400 });
+    }
 
     const updated = await prisma.$transaction(async (tx: any) => {
       const group = await tx.filterGroup.update({
         where: { id },
         data: {
-          label: sanitizeString(label, 100),
+          label: cleanLabel,
           filterType: filterType || "CHECKBOX",
           displayOrder: parseInt(displayOrder) || 0,
           isActive: Boolean(isActive),
@@ -53,7 +57,10 @@ export async function PUT(
     await logAdminAudit(admin.id, "FILTER_UPDATED", `Filter group updated: ${updated.label}`);
 
     return NextResponse.json({ success: true, filterGroup: updated });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "P2025") {
+      return NextResponse.json({ error: "Filter group not found." }, { status: 404 });
+    }
     console.error("Failed to update filter:", error);
     return NextResponse.json({ error: "Failed to update filter." }, { status: 500 });
   }

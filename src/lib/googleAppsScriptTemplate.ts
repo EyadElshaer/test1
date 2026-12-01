@@ -132,6 +132,14 @@ function getOrCreateOrdersSheet() {
   return sheet;
 }
 
+function safeSheetCell(val) {
+  var str = String(val === undefined || val === null ? "" : val);
+  if (/^[\s]*[=+\-@\t\r]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
+}
+
 function upsertOrderRow(sheet, order) {
   var orderNumber = String(order.orderNumber || "").trim();
   if (!orderNumber) return;
@@ -152,24 +160,27 @@ function upsertOrderRow(sheet, order) {
   var formattedDate = order.createdAt ? new Date(order.createdAt).toLocaleString() : new Date().toLocaleString();
   var updatedDate = new Date().toLocaleString();
 
+  var rawPhone = String(order.customerPhone || "");
+  var safePhone = rawPhone ? (rawPhone.charAt(0) === "'" ? rawPhone : "'" + rawPhone) : "";
+
   var rowValues = [
-    orderNumber,
+    safeSheetCell(orderNumber),
     formattedDate,
-    order.customerName || "",
-    order.customerPhone ? ("'" + order.customerPhone) : "", // Apostrophe prevents scientific notation for phone numbers
-    order.customerEmail || "",
-    order.itemsSummary || (order.items && order.items.map(function(i){ return i.productTitle + " (x" + i.quantity + ")"; }).join(", ")) || "",
+    safeSheetCell(order.customerName || ""),
+    safePhone,
+    safeSheetCell(order.customerEmail || ""),
+    safeSheetCell(order.itemsSummary || (order.items && order.items.map(function(i){ return i.productTitle + " (x" + i.quantity + ")"; }).join(", ")) || ""),
     order.totalAmount !== undefined ? order.totalAmount : 0,
     order.currency || "EGP",
     order.subtotal !== undefined ? order.subtotal : 0,
     order.discountAmount || 0,
-    order.promoCodeCode || "None",
-    order.paymentMethodName || "",
-    order.paymentReference || (order.paymentScreenshotUrl ? "Receipt Uploaded" : "-"),
+    safeSheetCell(order.promoCodeCode || "None"),
+    safeSheetCell(order.paymentMethodName || ""),
+    safeSheetCell(order.paymentReference || (order.paymentScreenshotUrl ? "Receipt Uploaded" : "-")),
     order.status || "PENDING",
     order.paymentStatus || "AWAITING_VERIFICATION",
-    order.customerNotes || "",
-    order.adminCustomerNote || order.adminInternalNote || "",
+    safeSheetCell(order.customerNotes || ""),
+    safeSheetCell(order.adminCustomerNote || ""),
     updatedDate
   ];
 

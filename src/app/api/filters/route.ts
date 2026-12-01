@@ -11,7 +11,10 @@ export async function GET() {
       },
     });
 
-    return NextResponse.json({ success: true, filterGroups });
+    return NextResponse.json(
+      { success: true, filterGroups },
+      { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } }
+    );
   } catch (error) {
     console.error("Failed to load public filters:", error);
     return NextResponse.json({ error: "Failed to load filters." }, { status: 500 });

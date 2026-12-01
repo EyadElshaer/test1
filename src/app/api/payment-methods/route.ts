@@ -25,7 +25,10 @@ export async function GET() {
       },
     });
 
-    return NextResponse.json({ success: true, paymentMethods });
+    return NextResponse.json(
+      { success: true, paymentMethods },
+      { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" } }
+    );
   } catch (error) {
     console.error("Failed to load payment methods:", error);
     return NextResponse.json({ error: "Failed to load payment methods." }, { status: 500 });

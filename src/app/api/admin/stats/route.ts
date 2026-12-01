@@ -20,7 +20,8 @@ export async function GET() {
       pendingRefunds,
       publishedProducts,
       outOfStockProducts,
-      allOrders,
+      submittedSumAgg,
+      confirmedSumAgg,
       recentOrdersRaw,
       recentRefunds,
     ] = await Promise.all([
@@ -33,27 +34,36 @@ export async function GET() {
       canViewProducts ? prisma.product.count({ where: { isPublished: true, isArchived: false } }) : Promise.resolve(0),
       canViewProducts
         ? prisma.product.count({
-            where: { OR: [{ availability: "OUT_OF_STOCK" }, { stockQuantity: { lte: 5 } }] },
-          })
+          where: {
+            OR: [
+              { availability: "OUT_OF_STOCK" },
+              { AND: [{ stockQuantity: { gte: 0 } }, { stockQuantity: { lte: 5 } }] },
+            ],
+          },
+        })
         : Promise.resolve(0),
       canViewOrders
-        ? prisma.order.findMany({
-            select: { totalAmount: true, status: true },
-          })
-        : Promise.resolve([]),
+        ? prisma.order.aggregate({ _sum: { totalAmount: true } })
+          : Promise.resolve({ _sum: { totalAmount: 0 } }),
+          canViewOrders
+            ? prisma.order.aggregate({
+              where: { status: { in: ["APPROVED", "DONE"] } },
+              _sum: { totalAmount: true },
+            })
+        : Promise.resolve({ _sum: { totalAmount: 0 } }),
       canViewOrders
         ? prisma.order.findMany({
-            take: 6,
-            orderBy: { createdAt: "desc" },
-            include: { items: true },
-          })
+          take: 6,
+          orderBy: { createdAt: "desc" },
+          include: { items: true },
+        })
         : Promise.resolve([]),
       canViewRefunds
         ? prisma.refundRequest.findMany({
-            take: 6,
-            orderBy: { createdAt: "desc" },
-            include: { order: { select: { orderNumber: true, totalAmount: true } } },
-          })
+          take: 6,
+          orderBy: { createdAt: "desc" },
+          include: { order: { select: { orderNumber: true, totalAmount: true } } },
+        })
         : Promise.resolve([]),
     ]);
 
@@ -62,13 +72,8 @@ export async function GET() {
       ({ adminCustomerNote, adminInternalNote, ...safeOrder }: any) => safeOrder
     );
 
-    // Calculate total submitted order value
-    const totalSubmittedValue = (allOrders as any[]).reduce((sum: number, o: any) => sum + (o.totalAmount || 0), 0);
-
-    // Calculate confirmed revenue (ONLY Approved and Done orders!)
-    const confirmedRevenue = (allOrders as any[])
-      .filter((o: any) => o.status === "APPROVED" || o.status === "DONE")
-      .reduce((sum: number, o: any) => sum + (o.totalAmount || 0), 0);
+    const totalSubmittedValue = submittedSumAgg?._sum?.totalAmount ?? 0;
+    const confirmedRevenue = confirmedSumAgg?._sum?.totalAmount ?? 0;
 
     return NextResponse.json({
       success: true,

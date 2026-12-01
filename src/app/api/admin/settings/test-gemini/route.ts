@@ -35,25 +35,28 @@ export async function POST(req: Request) {
       );
     }
 
-    // Models verified active and live for your Google API key
+    // Active Gemini Flash models
     const verifiedModels = [
-      "gemini-3.5-flash",
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
       "gemini-3-flash-preview",
-      "gemini-3.8-flash",
     ];
 
     let lastError = "";
 
     for (const model of verifiedModels) {
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${keyToTest}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
         const testRes = await fetch(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": keyToTest,
+          },
           body: JSON.stringify({
             contents: [{ parts: [{ text: "Hello! Answer with 'READY'." }] }],
           }),
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(10000),
         });
 
         if (testRes.ok) {
@@ -69,13 +72,13 @@ export async function POST(req: Request) {
           const errText = await testRes.text();
           try {
             const j = JSON.parse(errText);
-            lastError = j.error?.message || errText;
+            lastError = j.error?.message || "API error";
           } catch {
-            lastError = errText;
+            lastError = `HTTP ${testRes.status}`;
           }
         }
-      } catch (fetchErr: any) {
-        lastError = fetchErr?.message || "Connection timeout";
+      } catch (fetchErr: unknown) {
+        lastError = (fetchErr as { message?: string })?.message || "Connection timeout";
       }
     }
 
@@ -83,10 +86,10 @@ export async function POST(req: Request) {
       { error: `Connection failed: ${lastError || "Could not reach Gemini service."}` },
       { status: 400 }
     );
-  } catch (error: any) {
+  } catch (error) {
     console.error("Gemini test failed:", error);
     return NextResponse.json(
-      { error: error?.message || "Failed to reach Google Gemini API." },
+      { error: "Failed to reach Google Gemini API." },
       { status: 500 }
     );
   }

@@ -32,92 +32,97 @@ let cachedApiKey: string | null = process.env.GEMINI_API_KEY?.trim() || null;
 let cachedEnabled: boolean = true;
 let lastCacheTime = 0;
 
+export function invalidateGeminiConfigCache(): void {
+  cachedApiKey = null;
+  cachedEnabled = true;
+  lastCacheTime = 0;
+}
+
 /**
- * Retrieve the Gemini API key from environment variables or database store settings
+ * Retrieve the Gemini API key and enabled toggle from database store settings / environment variables
  */
 export async function getGeminiApiKey(): Promise<{ apiKey: string | null; enabled: boolean }> {
   const envKey = process.env.GEMINI_API_KEY?.trim() || null;
-  if (envKey) {
-    cachedApiKey = envKey;
-    return { apiKey: envKey, enabled: true };
-  }
 
-  // Use cached key if retrieved within last 5 minutes
-  if (cachedApiKey && Date.now() - lastCacheTime < 300000) {
-    return { apiKey: cachedApiKey, enabled: cachedEnabled };
-  }
-
-  try {
-    const dbSettings = await prisma.storeSetting.findMany({
-      where: {
-        key: { in: ["gemini_api_key", "gemini_verification_enabled"] },
-      },
-    });
-
-    const settingsMap: Record<string, string> = {};
-    for (const s of dbSettings) {
-      settingsMap[s.key] = s.value;
+    // Use cached key & enabled flag if retrieved within last 5 minutes
+    if (lastCacheTime > 0 && Date.now() - lastCacheTime < 300000) {
+      return { apiKey: cachedApiKey || envKey, enabled: cachedEnabled };
     }
 
-    const apiKey = settingsMap.gemini_api_key?.trim() || envKey;
-    const enabled = settingsMap.gemini_verification_enabled !== "false";
+    try {
+      const dbSettings = await prisma.storeSetting.findMany({
+        where: {
+          key: { in: ["gemini_api_key", "gemini_verification_enabled"] },
+        },
+      });
 
-    cachedApiKey = apiKey || null;
-    cachedEnabled = enabled;
-    lastCacheTime = Date.now();
+      const settingsMap: Record<string, string> = {};
+      for (const s of dbSettings) {
+        settingsMap[s.key] = s.value;
+      }
 
-    return { apiKey: apiKey || null, enabled };
-  } catch (err) {
-    console.warn("Could not query storeSetting for Gemini key, falling back to cache/env:", err);
-    return { apiKey: cachedApiKey || envKey || null, enabled: cachedEnabled };
+      const apiKey = settingsMap.gemini_api_key?.trim() || envKey;
+      const enabled = settingsMap.gemini_verification_enabled !== "false";
+
+      cachedApiKey = apiKey || null;
+      cachedEnabled = enabled;
+      lastCacheTime = Date.now();
+
+      return { apiKey: apiKey || null, enabled };
+    } catch (err) {
+      console.warn("Could not query storeSetting for Gemini key, falling back to cache/env:", err);
+      return { apiKey: cachedApiKey || envKey || null, enabled: cachedEnabled };
+    }
   }
-}
 
-export interface ResolvedGeminiModel {
-  endpointUrl: string;
-  modelName: string;
-  apiVersion: string;
-}
+  export interface ResolvedGeminiModel {
+    endpointUrl: string;
+    modelName: string;
+    apiVersion: string;
+  }
 
-/**
- * Retrieve the screenshot image buffer from local disk or PostgreSQL
- */
-async function loadScreenshotBuffer(
-  screenshotUrl: string
-): Promise<{ buffer: Buffer; mimeType: string } | null> {
-  try {
+  /**
+   * Retrieve the screenshot image buffer from PostgreSQL primary storage, falling back safely to local disk
+   */
+  async function loadScreenshotBuffer(
+    screenshotUrl: string
+  ): Promise<{ buffer: Buffer; mimeType: string } | null> {
     const cleanFilename = path.basename(screenshotUrl.split("?")[0]);
     if (!cleanFilename) return null;
 
-    // 1. Try local filesystem storage first (statically scoped to storage/screenshots for Vercel/Turbopack)
-    const candidatePath = path.join(/*turbopackIgnore: true*/ process.cwd(), "storage", "screenshots", cleanFilename);
-    if (fs.existsSync(/*turbopackIgnore: true*/ candidatePath)) {
-      const ext = path.extname(cleanFilename).toLowerCase();
-      const mime =
-        ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
-      return {
-        buffer: fs.readFileSync(/*turbopackIgnore: true*/ candidatePath),
-        mimeType: mime,
-      };
+    // 1. Check PostgreSQL database storage first (works in serverless & Cloudflare Workers)
+    try {
+      const dbFile = await prisma.uploadedFile.findUnique({
+        where: { filename: cleanFilename },
+      });
+
+      if (dbFile && dbFile.data) {
+        return {
+          buffer: Buffer.from(dbFile.data),
+          mimeType: dbFile.mimeType || "image/jpeg",
+        };
+      }
+    } catch (dbErr) {
+      console.warn("Failed to load screenshot buffer from DB:", dbErr);
     }
 
-    // 2. Fallback to PostgreSQL database storage
-    const dbFile = await prisma.uploadedFile.findUnique({
-      where: { filename: cleanFilename },
-    });
-
-    if (dbFile && dbFile.data) {
-      return {
-        buffer: Buffer.from(dbFile.data),
-        mimeType: dbFile.mimeType || "image/jpeg",
-      };
+    // 2. Fallback to local filesystem storage in its own try/catch (Workers-safe)
+    try {
+      const candidatePath = path.join(/*turbopackIgnore: true*/ process.cwd(), "storage", "screenshots", cleanFilename);
+      if (fs.existsSync(/*turbopackIgnore: true*/ candidatePath)) {
+        const ext = path.extname(cleanFilename).toLowerCase();
+        const mime =
+          ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+        return {
+          buffer: fs.readFileSync(/*turbopackIgnore: true*/ candidatePath),
+          mimeType: mime,
+        };
+      }
+    } catch {
+      // Ignore filesystem errors in read-only / Worker runtimes
     }
 
-    return null;
-  } catch (err) {
-    console.error("Failed to load screenshot buffer:", err);
-    return null;
-  }
+  return null;
 }
 
 /**
@@ -233,12 +238,11 @@ Respond ONLY with a valid JSON object matching this schema:
 
 If "isValid" is false, "rejectionReason" MUST be a clear, polite explanation in English (e.g. "The transferred amount is 100 EGP, but your order total is 399 EGP", "The transfer was sent to an incorrect recipient or phone number", or "The screenshot does not show a completed successful transfer").`;
 
-    // 100% Free Tier Google Gemini Vision models (each model has its own daily free quota pool)
+    // Free Tier Google Gemini Vision models with fallback
     const freeFlashModels = [
+      "gemini-2.5-flash",
+      "gemini-2.0-flash",
       "gemini-3-flash-preview",
-      "gemini-3.7-flash",
-      "gemini-3.5-flash",
-      "gemini-3.8-flash",
     ];
     let candidateText = "";
     let lastError = "";
@@ -247,10 +251,13 @@ If "isValid" is false, "rejectionReason" MUST be a clear, polite explanation in 
 
     for (const model of freeFlashModels) {
       try {
-        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+        const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
         const apiResponse = await fetch(geminiUrl, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
           body: JSON.stringify({
             contents: [
               {
@@ -270,6 +277,7 @@ If "isValid" is false, "rejectionReason" MUST be a clear, polite explanation in 
               temperature: 0.1,
             },
           }),
+          signal: AbortSignal.timeout(12000),
         });
 
         if (apiResponse.ok) {
@@ -286,8 +294,8 @@ If "isValid" is false, "rejectionReason" MUST be a clear, polite explanation in 
             anyTemporaryOverload = true;
           }
         }
-      } catch (err: any) {
-        lastError = err?.message || "fetch error";
+      } catch (err: unknown) {
+        lastError = (err as { message?: string })?.message || "fetch error";
         console.warn(`Gemini model ${model} fetch failed:`, lastError);
       }
     }
@@ -314,7 +322,7 @@ If "isValid" is false, "rejectionReason" MUST be a clear, polite explanation in 
       };
     }
 
-    let parsed: any = null;
+    let parsed: Record<string, unknown> | null = null;
     try {
       const cleanJson = candidateText
         .replace(/```json/gi, "")
@@ -326,7 +334,7 @@ If "isValid" is false, "rejectionReason" MUST be a clear, polite explanation in 
       if (match) {
         try {
           parsed = JSON.parse(match[0]);
-        } catch {}
+        } catch { }
       }
     }
 
@@ -339,62 +347,88 @@ If "isValid" is false, "rejectionReason" MUST be a clear, polite explanation in 
       };
     }
 
-    // If Gemini marked it as invalid, decline the order
-    if (!parsed.isValid) {
-      return {
-        status: "DECLINED",
-        isValid: false,
-        rejectionReason: parsed.rejectionReason || "Payment screenshot verification failed.",
-        detectedAmount: parsed.detectedAmount,
-        detectedReceiver: parsed.detectedReceiver,
-        transactionReference: parsed.transactionReference,
-        isSuccessfulTransaction: parsed.isSuccessfulTransaction,
-        amountMatches: parsed.amountMatches,
-        receiverMatches: parsed.receiverMatches,
-      };
-    }
+      // Server-side deterministic re-validation of all required flags & detected amount
+      const isLegit = parsed.isLegitimateReceipt === true;
+      const isSuccess = parsed.isSuccessfulTransaction === true;
+      const amountMatches = parsed.amountMatches === true;
+      const receiverMatches = parsed.receiverMatches === true;
+      const detectedAmt =
+        typeof parsed.detectedAmount === "number" && Number.isFinite(parsed.detectedAmount)
+          ? parsed.detectedAmount
+          : null;
+      const amountMeetsExpected = detectedAmt === null || detectedAmt >= expectedAmount;
 
-    // Anti-Fraud: Check for duplicate transaction reference IDs across past orders
-    if (parsed.transactionReference && typeof parsed.transactionReference === "string") {
-      const cleanRef = parsed.transactionReference.trim();
-      if (cleanRef.length >= 6) {
-        const existingOrder = await prisma.order.findFirst({
-          where: {
-            paymentReference: cleanRef,
-          },
-          select: { orderNumber: true, createdAt: true },
-        });
+      const strictValid =
+        parsed.isValid === true &&
+        isLegit &&
+        isSuccess &&
+        amountMatches &&
+        receiverMatches &&
+        amountMeetsExpected;
 
-        if (existingOrder) {
-          return {
-            status: "DECLINED",
-            isValid: false,
-            rejectionReason: `This payment transaction reference (${cleanRef}) was already used for order ${existingOrder.orderNumber}. Reusing old receipts is not allowed.`,
-            detectedAmount: parsed.detectedAmount,
-            detectedReceiver: parsed.detectedReceiver,
-            transactionReference: cleanRef,
-          };
+      if (!strictValid) {
+        const fallbackReason = !amountMeetsExpected
+          ? `The transferred amount (${detectedAmt} ${currency}) is less than the required order total (${expectedAmount} ${currency}).`
+          : "Payment screenshot verification failed.";
+        return {
+          status: "DECLINED",
+          isValid: false,
+          rejectionReason:
+            typeof parsed.rejectionReason === "string" && parsed.rejectionReason.trim()
+              ? parsed.rejectionReason.trim()
+              : fallbackReason,
+          detectedAmount: detectedAmt,
+          detectedReceiver: typeof parsed.detectedReceiver === "string" ? parsed.detectedReceiver : null,
+          transactionReference: typeof parsed.transactionReference === "string" ? parsed.transactionReference : null,
+          isSuccessfulTransaction: isSuccess,
+          amountMatches: amountMatches && amountMeetsExpected,
+          receiverMatches,
+        };
+      }
+
+        // Anti-Fraud: Check for duplicate transaction reference IDs across past non-rejected orders
+        if (typeof parsed.transactionReference === "string") {
+          const cleanRef = parsed.transactionReference.trim().slice(0, 100);
+          if (cleanRef.length >= 6) {
+            const existingOrder = await prisma.order.findFirst({
+              where: {
+                paymentReference: cleanRef,
+                status: { not: "REJECTED" },
+              },
+              select: { id: true },
+            });
+
+            if (existingOrder) {
+              return {
+                status: "DECLINED",
+                isValid: false,
+                rejectionReason:
+                  "This payment transaction reference was already used for another order. Reusing old receipts is not allowed.",
+                detectedAmount: detectedAmt,
+                detectedReceiver: typeof parsed.detectedReceiver === "string" ? parsed.detectedReceiver : null,
+                transactionReference: cleanRef,
+              };
+            }
+          }
         }
+
+        return {
+          status: "VERIFIED",
+          isValid: true,
+          detectedAmount: detectedAmt,
+          detectedReceiver: typeof parsed.detectedReceiver === "string" ? parsed.detectedReceiver : null,
+          transactionReference: typeof parsed.transactionReference === "string" ? parsed.transactionReference : null,
+          isSuccessfulTransaction: true,
+          amountMatches: true,
+          receiverMatches: true,
+        };
+      } catch (error: any) {
+        console.error("Gemini receipt verification exception:", error);
+        // On unexpected parsing or network errors, do not block genuine user checkout
+        return {
+          status: "SKIPPED",
+          isValid: true,
+          note: `Verification exception (${error?.message || "unknown"}); passed to manual review.`,
+        };
       }
     }
-
-    return {
-      status: "VERIFIED",
-      isValid: true,
-      detectedAmount: parsed.detectedAmount,
-      detectedReceiver: parsed.detectedReceiver,
-      transactionReference: parsed.transactionReference,
-      isSuccessfulTransaction: true,
-      amountMatches: true,
-      receiverMatches: true,
-    };
-  } catch (error: any) {
-    console.error("Gemini receipt verification exception:", error);
-    // On unexpected parsing or network errors, do not block genuine user checkout
-    return {
-      status: "SKIPPED",
-      isValid: true,
-      note: `Verification exception (${error?.message || "unknown"}); passed to manual review.`,
-    };
-  }
-}

@@ -164,7 +164,32 @@ DROP POLICY IF EXISTS "store_setting_public_read_safe_keys" ON "StoreSetting";
 CREATE POLICY "store_setting_public_read_safe_keys" ON "StoreSetting"
   FOR SELECT
   USING (
-    "key" NOT IN ('gemini_api_key', 'telegram_bot_token', 'recaptcha_secret_key', 'google_sheets_webhook_url')
+    "key" IN (
+      'store_name',
+      'store_tagline',
+      'contact_email',
+      'contact_whatsapp',
+      'contact_phone',
+      'working_hours',
+      'support_hours',
+      'announcement_banner',
+      'announcement_banner_enabled',
+      'announcement_banner_text',
+      'announcement_banner_link',
+      'footer_text',
+      'hero_heading',
+      'hero_subheading',
+      'currency',
+      'site_url',
+      'theme_color',
+      'social_facebook',
+      'social_instagram',
+      'social_twitter',
+      'social_discord',
+      'social_telegram',
+      'faq_intro_text',
+      'support_note'
+    )
   );
 
 -- -----------------------------------------------------------------------------
@@ -193,10 +218,7 @@ CREATE POLICY "user_update_own_or_admin" ON "User"
 DROP POLICY IF EXISTS "user_insert_registration" ON "User";
 CREATE POLICY "user_insert_registration" ON "User"
   FOR INSERT
-  WITH CHECK (
-    public.app_is_admin()
-    OR "id" = COALESCE(public.app_current_user_id(), "id")
-  );
+  WITH CHECK (public.app_is_admin());
 
 DROP POLICY IF EXISTS "user_delete_admin_only" ON "User";
 CREATE POLICY "user_delete_admin_only" ON "User"
@@ -233,6 +255,7 @@ CREATE POLICY "order_insert_customer_or_admin" ON "Order"
     public.app_is_admin()
     OR (
       "status" = 'PENDING'
+      AND "paymentStatus" = 'AWAITING_VERIFICATION'
       AND "adminCustomerNote" IS NULL
       AND "adminInternalNote" IS NULL
       AND ("userId" IS NULL OR "userId" = public.app_current_user_id())
@@ -376,7 +399,14 @@ CREATE POLICY "filter_group_admin_write" ON "FilterGroup"
 DROP POLICY IF EXISTS "filter_option_public_read" ON "FilterOption";
 CREATE POLICY "filter_option_public_read" ON "FilterOption"
   FOR SELECT
-  USING ("isActive" = true OR public.app_is_admin());
+  USING (
+    EXISTS (
+      SELECT 1 FROM "FilterGroup" fg
+      WHERE fg."id" = "FilterOption"."filterGroupId"
+        AND fg."isActive" = true
+    )
+    OR public.app_is_admin()
+  );
 
 DROP POLICY IF EXISTS "filter_option_admin_write" ON "FilterOption";
 CREATE POLICY "filter_option_admin_write" ON "FilterOption"
@@ -409,7 +439,7 @@ CREATE POLICY "payment_method_admin_write" ON "PaymentMethod"
 DROP POLICY IF EXISTS "faq_public_read" ON "FaqItem";
 CREATE POLICY "faq_public_read" ON "FaqItem"
   FOR SELECT
-  USING ("isActive" = true OR public.app_is_admin());
+  USING ("isPublished" = true OR public.app_is_admin());
 
 DROP POLICY IF EXISTS "faq_admin_write" ON "FaqItem";
 CREATE POLICY "faq_admin_write" ON "FaqItem"

@@ -19,10 +19,15 @@ export async function PUT(
     const { name, slug, description, image, displayOrder, isActive, isFeatured } =
       await req.json();
 
+    const cleanName = typeof name === "string" ? sanitizeString(name, 100) : "";
+    if (!cleanName) {
+      return NextResponse.json({ error: "Category name is required." }, { status: 400 });
+    }
+
     const category = await prisma.category.update({
       where: { id },
       data: {
-        name: sanitizeString(name, 100),
+        name: cleanName,
         slug: slug?.trim()
           ? slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-")
           : undefined,
@@ -37,7 +42,13 @@ export async function PUT(
     await logAdminAudit(admin.id, "CATEGORY_UPDATED", `Category updated: ${category.name}`);
 
     return NextResponse.json({ success: true, category });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "P2002") {
+      return NextResponse.json({ error: "Category slug already in use." }, { status: 409 });
+    }
+    if (error?.code === "P2025") {
+      return NextResponse.json({ error: "Category not found." }, { status: 404 });
+    }
     console.error("Failed to update category:", error);
     return NextResponse.json({ error: "Failed to update category." }, { status: 500 });
   }

@@ -33,12 +33,16 @@ function generateCycloneDxSbom() {
       hashes.push({ alg: "SHA-512", content: hex });
     }
 
+    const purlName = name.startsWith("@")
+      ? `%40${name.slice(1).split("/").map(encodeURIComponent).join("/")}`
+      : encodeURIComponent(name);
+
     components.push({
       type: "library",
       name,
       version,
       scope: meta.dev ? "optional" : "required",
-      purl: `pkg:npm/${encodeURIComponent(name)}@${version}`,
+      purl: `pkg:npm/${purlName}@${encodeURIComponent(version)}`,
       hashes: hashes.length > 0 ? hashes : undefined,
       licenses: meta.license ? [{ license: { id: String(meta.license) } }] : undefined,
       properties: [

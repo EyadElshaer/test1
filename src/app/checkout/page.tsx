@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -70,6 +70,8 @@ export default function CheckoutPage() {
   // Payment Methods
   const [paymentMethods, setPaymentMethods] = useState<any[]>([]);
   const [selectedMethodId, setSelectedMethodId] = useState<string>("");
+  const [loadingMethods, setLoadingMethods] = useState(true);
+  const [methodsError, setMethodsError] = useState("");
   const [paymentReference, setPaymentReference] = useState("");
 
   // Payment Screenshot State
@@ -77,6 +79,14 @@ export default function CheckoutPage() {
   const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null);
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
   const [isUploadingScreenshot, setIsUploadingScreenshot] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Idempotency & Duplicate Submit Protection
+  const submittingRef = useRef(false);
+  const idempotencyKeyRef = useRef<string>("");
+  if (!idempotencyKeyRef.current && typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    idempotencyKeyRef.current = crypto.randomUUID();
+  }
 
   // Status & Error
   const [errorMessage, setErrorMessage] = useState("");
@@ -95,18 +105,29 @@ export default function CheckoutPage() {
   } | null>(null);
   const [copiedModalCode, setCopiedModalCode] = useState(false);
 
+  const safeCopyText = async (text: string, onSuccess: () => void) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onSuccess();
+    } catch {
+      setErrorMessage("Clipboard access was blocked. Please highlight and copy manually.");
+    }
+  };
+
   const handleCopyAccount = (text: string) => {
     if (!text) return;
-    navigator.clipboard.writeText(text);
-    setCopiedAccount(true);
-    setTimeout(() => setCopiedAccount(false), 2000);
+    void safeCopyText(text, () => {
+      setCopiedAccount(true);
+      setTimeout(() => setCopiedAccount(false), 2000);
+    });
   };
 
   const handleCopyModalCode = (code: string) => {
     if (!code) return;
-    navigator.clipboard.writeText(code);
-    setCopiedModalCode(true);
-    setTimeout(() => setCopiedModalCode(false), 2000);
+    void safeCopyText(code, () => {
+      setCopiedModalCode(true);
+      setTimeout(() => setCopiedModalCode(false), 2000);
+    });
   };
 
   // Redirect if cart is empty and no confirmation modal is open
@@ -116,44 +137,68 @@ export default function CheckoutPage() {
     }
   }, [items, orderSuccessModal, router]);
 
-  // Load payment methods
-  useEffect(() => {
-    fetch("/api/payment-methods")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.paymentMethods && data.paymentMethods.length > 0) {
-          setPaymentMethods(data.paymentMethods);
-          setSelectedMethodId(data.paymentMethods[0].id);
-        }
-      })
-      .catch((err) => console.error("Error loading payment methods:", err));
-  }, []);
+    const loadPaymentMethods = () => {
+      setLoadingMethods(true);
+      setMethodsError("");
+      fetch("/api/payment-methods")
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+        .then((data) => {
+          if (data.paymentMethods && data.paymentMethods.length > 0) {
+            setPaymentMethods(data.paymentMethods);
+            setSelectedMethodId((prev) => prev || data.paymentMethods[0].id);
+          } else {
+            setMethodsError("No active payment methods are currently available.");
+          }
+        })
+      .catch ((err) => {
+      console.error("Error loading payment methods:", err);
+      setMethodsError("Failed to load payment methods. Please retry.");
+    })
+    .finally(() => setLoadingMethods(false));
+};
 
-  const selectedPaymentMethod = paymentMethods.find((m) => m.id === selectedMethodId);
+// Load payment methods
+useEffect(() => {
+  loadPaymentMethods();
+}, []);
 
-  // Handle Screenshot Selection
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+const selectedPaymentMethod = paymentMethods.find((m) => m.id === selectedMethodId);
 
-    setErrorMessage("");
+// Regenerate idempotency key when cart signature or payment method changes
+useEffect(() => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    idempotencyKeyRef.current = crypto.randomUUID();
+  }
+}, [selectedMethodId, subtotal, total, items.length]);
 
-    const allowed = ["image/jpeg", "image/png", "image/webp", "image/jpg", "image/gif"];
-    if (!allowed.includes(file.type)) {
-      setErrorMessage("Only JPEG, PNG, and WebP images are allowed.");
-      return;
-    }
+// Handle Screenshot Selection
+const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
 
-    if (file.size > 20 * 1024 * 1024) {
-      setErrorMessage("File exceeds 20MB limit. Please select a smaller screenshot.");
+  setErrorMessage("");
+
+  const allowed = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
+  if (!allowed.includes(file.type)) {
+    setErrorMessage("Only JPEG, PNG, and WebP images are allowed.");
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    return;
+  }
+
+    if (file.size > 8 * 1024 * 1024) {
+      setErrorMessage("File exceeds 8MB limit. Please select a smaller screenshot.");
+      if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
 
     setScreenshotFile(file);
+    setScreenshotUrl(null);
     const objectUrl = URL.createObjectURL(file);
     setScreenshotPreview(objectUrl);
 
-    // Compress client-side for ultra-fast, smooth upload that won't fail on any network or Vercel limit
     setIsUploadingScreenshot(true);
 
     try {
@@ -173,7 +218,10 @@ export default function CheckoutPage() {
     } catch (err: any) {
       setErrorMessage(err.message || "Failed to upload screenshot.");
       setScreenshotFile(null);
+      URL.revokeObjectURL(objectUrl);
       setScreenshotPreview(null);
+      setScreenshotUrl(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     } finally {
       setIsUploadingScreenshot(false);
     }
@@ -184,6 +232,7 @@ export default function CheckoutPage() {
     if (screenshotPreview) URL.revokeObjectURL(screenshotPreview);
     setScreenshotPreview(null);
     setScreenshotUrl(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   // Submit Order
@@ -241,6 +290,8 @@ export default function CheckoutPage() {
       return;
     }
 
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
 
     try {
@@ -265,9 +316,14 @@ export default function CheckoutPage() {
         })),
       };
 
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (idempotencyKeyRef.current) {
+        headers["Idempotency-Key"] = idempotencyKeyRef.current;
+      }
+
       const res = await fetch("/api/orders/create", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(orderPayload),
       });
 
@@ -284,10 +340,10 @@ export default function CheckoutPage() {
       // Display Confirmation Popup Modal on Screen
       setOrderSuccessModal({
         orderNumber: data.orderNumber,
-        totalAmount: data.order?.totalAmount || total,
-        currency: data.order?.currency || "EGP",
+        totalAmount: data.totalAmount ?? data.order?.totalAmount ?? total,
+        currency: data.currency ?? data.order?.currency ?? "EGP",
         customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
+        customerPhone: phoneVal.fullInternationalNumber || customerPhone.trim(),
         paymentMethod: selectedPaymentMethod.name,
       });
 
@@ -296,6 +352,7 @@ export default function CheckoutPage() {
     } catch (err: any) {
       triggerError(err.message || "An error occurred while creating your order.");
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -408,17 +465,18 @@ export default function CheckoutPage() {
               <div className="space-y-4">
                 {/* Full Name */}
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
-                    Full Name <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter your full name"
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    className="w-full glass-input px-3.5 py-2.5 rounded-xl text-xs sm:text-sm"
-                  />
+                    <label htmlFor="checkout-full-name" className="text-xs font-semibold text-slate-300 block mb-1">
+                      Full Name <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      id="checkout-full-name"
+                      type="text"
+                      required
+                      placeholder="Enter your full name"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      className="w-full glass-input px-3.5 py-2.5 rounded-xl text-xs sm:text-sm"
+                    />
                 </div>
 
                 {/* International Phone Input with Auto IP Geolocation */}
@@ -433,22 +491,23 @@ export default function CheckoutPage() {
                     setCustomerPhone(nationalDigits);
                     setErrorMessage("");
                   }}
-                  autoDetectIp={true}
+                  autoDetectIp={!user?.phone}
                 />
 
                 {/* Email Address */}
                 <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
-                    Email Address (for order receipts & key backup) <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    placeholder="your-email@example.com"
-                    value={customerEmail}
-                    onChange={(e) => setCustomerEmail(e.target.value)}
-                    className="w-full glass-input px-3.5 py-2.5 rounded-xl text-xs sm:text-sm"
-                  />
+                    <label htmlFor="checkout-email" className="text-xs font-semibold text-slate-300 block mb-1">
+                      Email Address (for order receipts & key backup) <span className="text-rose-400">*</span>
+                    </label>
+                    <input
+                      id="checkout-email"
+                      type="email"
+                      required
+                      placeholder="your-email@example.com"
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      className="w-full glass-input px-3.5 py-2.5 rounded-xl text-xs sm:text-sm"
+                    />
                 </div>
 
                 {/* Order Notes */}
@@ -529,405 +588,452 @@ export default function CheckoutPage() {
               </div>
 
               {/* Payment Method Pills */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {paymentMethods.map((method) => {
-                  const isSelected = method.id === selectedMethodId;
-                  return (
-                    <button
-                      key={method.id}
-                      type="button"
-                      onClick={() => setSelectedMethodId(method.id)}
-                      className={`p-4 rounded-xl border text-left flex flex-col justify-between transition-all ${
-                        isSelected
-                          ? "bg-blue-600/20 border-cyan-400 shadow-[0_0_20px_rgba(0,102,255,0.25)] text-white"
-                          : "bg-white/[0.02] border-white/10 text-slate-400 hover:text-white hover:bg-white/5"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between w-full">
-                        <span className="font-bold text-sm text-white">{method.name}</span>
-                        {isSelected && <CheckCircle2 className="w-4 h-4 text-cyan-400" />}
-                      </div>
-                      {method.description && (
-                        <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">
-                          {method.description}
-                        </p>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+              {loadingMethods ? (
+                <div className="p-4 rounded-xl bg-white/[0.02] border border-white/10 text-xs text-slate-400 flex items-center gap-2">
+                  <RefreshCw className="w-4 h-4 animate-spin text-cyan-400" />
+                  <span>Loading available payment methods...</span>
+                </div>
+              ) : methodsError ? (
+                <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center justify-between gap-3">
+                  <span>{methodsError}</span>
+                  <button
+                    type="button"
+                    onClick={loadPaymentMethods}
+                    className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-white font-semibold shrink-0"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {paymentMethods.map((method) => {
+                    const isSelected = method.id === selectedMethodId;
+                    return (
+                      <button
+                        key={method.id}
+                        type="button"
+                        onClick={() => setSelectedMethodId(method.id)}
+                        className={`p-4 rounded-xl border text-left flex flex-col justify-between transition-all ${isSelected
+                            ? "bg-blue-600/20 border-cyan-400 shadow-[0_0_20px_rgba(0,102,255,0.25)] text-white"
+                            : "bg-white/[0.02] border-white/10 text-slate-400 hover:text-white hover:bg-white/5"
+                          }`}
+                      >
+                        <div className="flex items-center justify-between w-full">
+                          <span className="font-bold text-sm text-white">{method.name}</span>
+                          {isSelected && <CheckCircle2 className="w-4 h-4 text-cyan-400" />}
+                        </div>
+                        {method.description && (
+                          <p className="text-[11px] text-slate-400 mt-1 line-clamp-1">
+                            {method.description}
+                          </p>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Instructions for Selected Method */}
               {selectedPaymentMethod && (
                 <div className="p-5 rounded-2xl bg-[#070d24] border border-cyan-500/20 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">
-                      Transfer Instructions: {selectedPaymentMethod.name}
-                    </span>
-                    {/* Deep link button if configured */}
-                    {selectedPaymentMethod.deepLink && /^(https?:\/\/|instapay:\/\/)/i.test(selectedPaymentMethod.deepLink) && (
-                      <a
-                        href={selectedPaymentMethod.deepLink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs text-cyan-400 hover:underline inline-flex items-center gap-1 font-semibold"
-                      >
-                        <span>Open {selectedPaymentMethod.name} App</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    )}
-                  </div>
-
-                  <div className="text-xs text-slate-300 leading-relaxed whitespace-pre-line bg-black/40 p-4 rounded-xl border border-white/5 font-sans">
-                    {selectedPaymentMethod.instructions}
-                  </div>
-
-                  {selectedPaymentMethod.accountDetails && (
-                    <div className="p-3.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs flex items-center justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <span className="text-slate-400 block text-[11px]">Recipient / Account Information:</span>
-                        <strong className="text-white font-mono text-sm block mt-0.5 select-all truncate">
-                          {selectedPaymentMethod.accountDetails}
-                        </strong>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyAccount(selectedPaymentMethod.accountDetails)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600/30 hover:bg-blue-600 text-cyan-300 hover:text-white border border-blue-400/30 transition-all flex items-center gap-1.5 shrink-0 active:scale-95 shadow-sm"
-                        title="Copy to clipboard"
-                      >
-                        {copiedAccount ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
-                            <span className="text-emerald-400">Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy</span>
-                          </>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider">
+                        Transfer Instructions: {selectedPaymentMethod.name}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        {selectedPaymentMethod.publicPaymentUrl && /^https?:\/\//i.test(selectedPaymentMethod.publicPaymentUrl) && (
+                          <a
+                            href={selectedPaymentMethod.publicPaymentUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-emerald-400 hover:underline inline-flex items-center gap-1 font-semibold"
+                          >
+                            <span>Payment Link</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
                         )}
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Transfer Reference Input */}
-                  <div>
-                    <label className="text-xs font-semibold text-slate-300 block mb-1">
-                      {selectedPaymentMethod.transferReferenceHint || "Transfer Reference / Sender Wallet Number"}
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Transaction Ref or Sender Number"
-                      value={paymentReference}
-                      onChange={(e) => setPaymentReference(e.target.value)}
-                      className="w-full glass-input px-3.5 py-2 rounded-xl text-xs font-mono"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* 3. Payment Screenshot Upload */}
-              {selectedPaymentMethod?.requireScreenshot && (
-                <div className="pt-4 border-t border-white/10 space-y-3">
-                  <label className="text-xs font-bold text-white flex items-center justify-between">
-                    <span>
-                      Upload Payment Transfer Proof <span className="text-rose-400">*</span>
-                    </span>
-                    <span className="text-[11px] text-slate-400 font-normal">
-                      JPEG, PNG, WebP (Max 8MB)
-                    </span>
-                  </label>
-
-                  {screenshotPreview ? (
-                    <div className="relative rounded-2xl overflow-hidden border border-cyan-400/50 p-2 bg-slate-900 flex items-center gap-4">
-                      <div className="relative w-24 h-28 rounded-xl overflow-hidden shrink-0 border border-white/10 bg-slate-950 flex items-center justify-center p-1">
-                        <Image
-                          src={screenshotPreview}
-                          alt=""
-                          fill
-                          className="object-cover blur-xs opacity-25 scale-125 pointer-events-none"
-                          unoptimized
-                        />
-                        <Image
-                          src={screenshotPreview}
-                          alt="Payment Proof Preview"
-                          fill
-                          className="object-contain p-1"
-                          unoptimized
-                        />
+                        {/* Deep link button if configured */}
+                        {selectedPaymentMethod.deepLink && /^(https?:\/\/|instapay:\/\/|binance:\/\/)/i.test(selectedPaymentMethod.deepLink) && (
+                          <a
+                            href={selectedPaymentMethod.deepLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs text-cyan-400 hover:underline inline-flex items-center gap-1 font-semibold"
+                          >
+                            <span>Open {selectedPaymentMethod.name} App</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
                       </div>
-                      <div className="flex-1 min-w-0 text-xs">
-                        <span className="text-emerald-400 font-bold flex items-center gap-1">
-                          <CheckCircle2 className="w-4 h-4" /> Screenshot Stored Securely
-                        </span>
-                        <p className="text-slate-400 text-[11px] mt-1 truncate">
-                          {screenshotFile?.name}
-                        </p>
+                    </div>
+
+                    <div className="text-xs text-slate-300 leading-relaxed whitespace-pre-line bg-black/40 p-4 rounded-xl border border-white/5 font-sans">
+                      {selectedPaymentMethod.instructions}
+                    </div>
+
+                    {selectedPaymentMethod.accountDetails && (
+                      <div className="p-3.5 rounded-xl bg-blue-500/10 border border-blue-500/20 text-xs flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <span className="text-slate-400 block text-[11px]">Recipient / Account Information:</span>
+                          <strong className="text-white font-mono text-sm block mt-0.5 select-all truncate">
+                            {selectedPaymentMethod.accountDetails}
+                          </strong>
+                        </div>
                         <button
                           type="button"
-                          onClick={removeScreenshot}
-                          className="mt-2 text-xs text-rose-400 hover:underline flex items-center gap-1"
+                          onClick={() => handleCopyAccount(selectedPaymentMethod.accountDetails)}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600/30 hover:bg-blue-600 text-cyan-300 hover:text-white border border-blue-400/30 transition-all flex items-center gap-1.5 shrink-0 active:scale-95 shadow-sm"
+                          title="Copy to clipboard"
                         >
-                          <X className="w-3.5 h-3.5" />
-                          <span>Replace Screenshot</span>
+                          {copiedAccount ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
+                              <span className="text-emerald-400">Copied!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy</span>
+                            </>
+                          )}
                         </button>
                       </div>
-                    </div>
-                  ) : (
-                    <label className="border-2 border-dashed border-white/20 hover:border-cyan-400 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-colors bg-white/[0.01] hover:bg-white/[0.03]">
-                      <UploadCloud className="w-8 h-8 text-cyan-400 mb-2" />
-                      <span className="text-xs font-semibold text-white">
-                        {isUploadingScreenshot ? "Uploading screenshot..." : "Click or drag transfer screenshot here"}
-                      </span>
-                      <span className="text-[11px] text-slate-400 mt-1">
-                        Screenshot must clearly show transfer amount, timestamp, and recipient.
-                      </span>
+                    )}
+
+                    {/* Transfer Reference Input */}
+                    <div>
+                      <label className="text-xs font-semibold text-slate-300 block mb-1">
+                        {selectedPaymentMethod.transferReferenceHint || "Transfer Reference / Sender Wallet Number"}
+                      </label>
                       <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={handleFileChange}
-                        disabled={isUploadingScreenshot}
-                        className="hidden"
+                        type="text"
+                        placeholder="e.g. Transaction Ref or Sender Number"
+                        value={paymentReference}
+                        onChange={(e) => setPaymentReference(e.target.value)}
+                        className="w-full glass-input px-3.5 py-2 rounded-xl text-xs font-mono"
                       />
-                    </label>
+                    </div>
+                  </div>
+              )}
+
+                  {/* 3. Payment Screenshot Upload */}
+                  {selectedPaymentMethod?.requireScreenshot && (
+                    <div className="pt-4 border-t border-white/10 space-y-3">
+                      <label className="text-xs font-bold text-white flex items-center justify-between">
+                        <span>
+                          Upload Payment Transfer Proof <span className="text-rose-400">*</span>
+                        </span>
+                        <span className="text-[11px] text-slate-400 font-normal">
+                          JPEG, PNG, WebP (Max 8MB)
+                        </span>
+                      </label>
+
+                      {screenshotPreview ? (
+                        <div className="relative rounded-2xl overflow-hidden border border-cyan-400/50 p-2 bg-slate-900 flex items-center gap-4">
+                          <div className="relative w-24 h-28 rounded-xl overflow-hidden shrink-0 border border-white/10 bg-slate-950 flex items-center justify-center p-1">
+                            <Image
+                              src={screenshotPreview}
+                              alt=""
+                              fill
+                              className="object-cover blur-xs opacity-25 scale-125 pointer-events-none"
+                              unoptimized
+                            />
+                            <Image
+                              src={screenshotPreview}
+                              alt="Payment Proof Preview"
+                              fill
+                              className="object-contain p-1"
+                              unoptimized
+                            />
+                          </div>
+                          <div className="flex-1 min-w-0 text-xs">
+                            {isUploadingScreenshot ? (
+                              <span className="text-cyan-300 font-bold flex items-center gap-1.5">
+                                <RefreshCw className="w-4 h-4 animate-spin" /> Uploading screenshot...
+                              </span>
+                            ) : screenshotUrl ? (
+                              <span className="text-emerald-400 font-bold flex items-center gap-1">
+                                <CheckCircle2 className="w-4 h-4" /> Screenshot Stored Securely
+                              </span>
+                            ) : (
+                              <span className="text-amber-300 font-bold flex items-center gap-1">
+                                <AlertCircle className="w-4 h-4" /> Upload Pending — Please retry if interrupted
+                              </span>
+                            )}
+                            <p className="text-slate-400 text-[11px] mt-1 truncate">
+                              {screenshotFile?.name}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={removeScreenshot}
+                              disabled={isUploadingScreenshot}
+                              className="mt-2 text-xs text-rose-400 hover:underline flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              <span>Replace Screenshot</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <label className="border-2 border-dashed border-white/20 hover:border-cyan-400 rounded-2xl p-6 flex flex-col items-center justify-center text-center cursor-pointer transition-colors bg-white/[0.01] hover:bg-white/[0.03]">
+                          <UploadCloud className="w-8 h-8 text-cyan-400 mb-2" />
+                          <span className="text-xs font-semibold text-white">
+                            {isUploadingScreenshot ? "Uploading screenshot..." : "Click or drag transfer screenshot here"}
+                          </span>
+                          <span className="text-[11px] text-slate-400 mt-1">
+                            Screenshot must clearly show transfer amount, timestamp, and recipient.
+                          </span>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleFileChange}
+                            disabled={isUploadingScreenshot}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
                   )}
                 </div>
-              )}
-            </div>
           </div>
 
-          {/* RIGHT: Order Summary Snapshot */}
-          <div className="lg:col-span-5 space-y-6">
-            <div className="glass-card rounded-2xl p-4 sm:p-6 border border-white/10 space-y-6 sticky top-28">
-              <h3 className="font-bold text-lg text-white">Order Summary</h3>
+            {/* RIGHT: Order Summary Snapshot */}
+            <div className="lg:col-span-5 space-y-6">
+              <div className="glass-card rounded-2xl p-4 sm:p-6 border border-white/10 space-y-6 sticky top-28">
+                <h3 className="font-bold text-lg text-white">Order Summary</h3>
 
-              {/* Items List */}
-              <div className="space-y-3 max-h-60 overflow-y-auto pr-1 divide-y divide-white/5">
-                {items.map((item) => (
-                  <div key={`${item.productId}_${item.configurationId || "default"}`} className="pt-3 first:pt-0 flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-3 min-w-0 pr-2">
-                      <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-950 shrink-0 border border-white/10 flex items-center justify-center p-0.5">
-                        <Image
-                          src={item.image || "/images/premikeys-logo.png"}
-                          alt=""
-                          fill
-                          className="object-cover blur-xs opacity-25 scale-125 pointer-events-none"
-                        />
-                        <Image
-                          src={item.image || "/images/premikeys-logo.png"}
-                          alt={item.title}
-                          fill
-                          className="object-contain p-0.5"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <span className="font-semibold text-white line-clamp-1">{item.title}</span>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          <span className="text-slate-400 text-[11px]">Qty: {item.quantity}</span>
-                          {item.configurationName && (
-                            <span className="text-[10px] text-cyan-300 font-semibold px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30">
-                              {item.configurationName}
-                            </span>
-                          )}
+                {/* Items List */}
+                <div className="space-y-3 max-h-60 overflow-y-auto pr-1 divide-y divide-white/5">
+                  {items.map((item) => (
+                    <div key={`${item.productId}_${item.configurationId || "default"}`} className="pt-3 first:pt-0 flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-3 min-w-0 pr-2">
+                        <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-950 shrink-0 border border-white/10 flex items-center justify-center p-0.5">
+                          <Image
+                            src={item.image || "/images/premikeys-logo.png"}
+                            alt=""
+                            fill
+                            className="object-cover blur-xs opacity-25 scale-125 pointer-events-none"
+                          />
+                          <Image
+                            src={item.image || "/images/premikeys-logo.png"}
+                            alt={item.title}
+                            fill
+                            className="object-contain p-0.5"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="font-semibold text-white line-clamp-1">{item.title}</span>
+                          <div className="flex items-center gap-2 mt-0.5">
+                            <span className="text-slate-400 text-[11px]">Qty: {item.quantity}</span>
+                            {item.configurationName && (
+                              <span className="text-[10px] text-cyan-300 font-semibold px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30">
+                                {item.configurationName}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
+                      <div className="font-mono font-bold text-white shrink-0">
+                        {(item.salePrice * item.quantity).toLocaleString()} EGP
+                      </div>
                     </div>
-                    <div className="font-mono font-bold text-white shrink-0">
-                      {(item.salePrice * item.quantity).toLocaleString()} EGP
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Totals */}
-              <div className="space-y-2 text-xs text-slate-300 pt-4 border-t border-white/10">
-                <div className="flex justify-between">
-                  <span>Subtotal</span>
-                  <span className="text-white font-medium">{subtotal.toLocaleString()} EGP</span>
+                  ))}
                 </div>
-                {promoDiscount > 0 && (
-                  <div className="flex justify-between text-emerald-400">
-                    <span>Discount ({appliedPromo?.code})</span>
-                    <span>-{promoDiscount.toLocaleString()} EGP</span>
+
+                {/* Totals */}
+                <div className="space-y-2 text-xs text-slate-300 pt-4 border-t border-white/10">
+                  <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span className="text-white font-medium">{subtotal.toLocaleString()} EGP</span>
+                  </div>
+                  {promoDiscount > 0 && (
+                    <div className="flex justify-between text-emerald-400">
+                      <span>Discount ({appliedPromo?.code})</span>
+                      <span>-{promoDiscount.toLocaleString()} EGP</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span>Selected Payment</span>
+                    <span className="text-cyan-400 font-semibold">{selectedPaymentMethod?.name || "Manual"}</span>
+                  </div>
+                  <div className="flex justify-between text-base font-black text-white pt-4 border-t border-white/10">
+                    <span>Total Due</span>
+                    <span className="text-cyan-300 text-xl font-mono">{total.toLocaleString()} EGP</span>
+                  </div>
+                </div>
+
+                {/* Prominent Error Box Directly Above Submit Button */}
+                {errorMessage && (
+                  <div
+                    id="checkout-submit-error"
+                    className="p-4 rounded-2xl bg-red-500/15 border-2 border-red-500/40 text-red-200 text-xs flex items-start gap-3 shadow-xl shadow-red-950/50"
+                  >
+                    <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                    <div className="flex-1 space-y-1">
+                      <strong className="block text-red-100 font-bold text-xs uppercase tracking-wider">
+                        Action Required:
+                      </strong>
+                      <p className="text-red-200 text-xs leading-relaxed font-medium">
+                        {errorMessage}
+                      </p>
+                    </div>
                   </div>
                 )}
-                <div className="flex justify-between">
-                  <span>Selected Payment</span>
-                  <span className="text-cyan-400 font-semibold">{selectedPaymentMethod?.name || "Manual"}</span>
-                </div>
-                <div className="flex justify-between text-base font-black text-white pt-4 border-t border-white/10">
-                  <span>Total Due</span>
-                  <span className="text-cyan-300 text-xl font-mono">{total.toLocaleString()} EGP</span>
-                </div>
-              </div>
 
-              {/* Prominent Error Box Directly Above Submit Button */}
-              {errorMessage && (
-                <div
-                  id="checkout-submit-error"
-                  className="p-4 rounded-2xl bg-red-500/15 border-2 border-red-500/40 text-red-200 text-xs flex items-start gap-3 shadow-xl shadow-red-950/50"
+                {/* Submit Order Button */}
+                <button
+                  type="submit"
+                  disabled={isSubmitting || isUploadingScreenshot}
+                  className="w-full flex items-center justify-center gap-2.5 py-4 rounded-xl font-bold text-sm text-white btn-primary shadow-xl shadow-blue-500/30 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed transition-all"
                 >
-                  <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-                  <div className="flex-1 space-y-1">
-                    <strong className="block text-red-100 font-bold text-xs uppercase tracking-wider">
-                      Action Required:
-                    </strong>
-                    <p className="text-red-200 text-xs leading-relaxed font-medium">
-                      {errorMessage}
-                    </p>
+                  {isUploadingScreenshot ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin text-cyan-300" />
+                      <span>Uploading Screenshot... Please wait</span>
+                    </>
+                  ) : isSubmitting ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin text-cyan-300" />
+                      <span>Auditing Receipt & Submitting Order...</span>
+                    </>
+                  ) : selectedPaymentMethod?.requireScreenshot && !screenshotUrl ? (
+                    <>
+                      <UploadCloud className="w-4 h-4 text-amber-300" />
+                      <span>Upload Screenshot Proof to Complete Order</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Submit Order for Verification</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5 text-[11px] text-slate-400 space-y-1">
+                  <div className="flex items-center gap-1.5 text-slate-300 font-semibold">
+                    <Lock className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Next Step After Submission</span>
                   </div>
+                  <p>
+                    You will receive a unique <code className="text-cyan-300 font-mono">#DN...</code> order number. Our verification team will review your payment transfer and unlock your activation key.
+                  </p>
                 </div>
-              )}
-
-              {/* Submit Order Button */}
-              <button
-                type="submit"
-                disabled={isSubmitting || isUploadingScreenshot}
-                className="w-full flex items-center justify-center gap-2.5 py-4 rounded-xl font-bold text-sm text-white btn-primary shadow-xl shadow-blue-500/30 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed transition-all"
-              >
-                {isUploadingScreenshot ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin text-cyan-300" />
-                    <span>Uploading Screenshot... Please wait</span>
-                  </>
-                ) : isSubmitting ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin text-cyan-300" />
-                    <span>Auditing Receipt & Submitting Order...</span>
-                  </>
-                ) : selectedPaymentMethod?.requireScreenshot && !screenshotUrl ? (
-                  <>
-                    <UploadCloud className="w-4 h-4 text-amber-300" />
-                    <span>Upload Screenshot Proof to Complete Order</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Submit Order for Verification</span>
-                  </>
-                )}
-              </button>
-
-              <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5 text-[11px] text-slate-400 space-y-1">
-                <div className="flex items-center gap-1.5 text-slate-300 font-semibold">
-                  <Lock className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Next Step After Submission</span>
-                </div>
-                <p>
-                  You will receive a unique <code className="text-cyan-300 font-mono">#DN...</code> order number. Our verification team will review your payment transfer and unlock your activation key.
-                </p>
               </div>
             </div>
           </div>
-        </div>
       </form>
 
       {/* ORDER SUCCESSFUL CONFIRMATION POPUP MODAL */}
       {orderSuccessModal && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-fadeIn">
-          <div className="glass-card rounded-3xl p-6 sm:p-10 max-w-lg w-full border border-emerald-500/40 shadow-2xl shadow-emerald-950/50 space-y-6 text-center relative">
-            {/* Success Icon */}
-            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-emerald-500/10 border-2 border-emerald-400 text-emerald-400 mx-auto flex items-center justify-center shadow-[0_0_30px_rgba(34,197,94,0.35)]">
-              <CheckCircle2 className="w-10 h-10 animate-bounce" />
-            </div>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Order Confirmation"
+            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto animate-fadeIn"
+          >
+            <div className="glass-card rounded-3xl p-6 sm:p-10 max-w-lg w-full border border-emerald-500/40 shadow-2xl shadow-emerald-950/50 space-y-6 text-center relative">
+              {/* Success Icon */}
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-emerald-500/10 border-2 border-emerald-400 text-emerald-400 mx-auto flex items-center justify-center shadow-[0_0_30px_rgba(34,197,94,0.35)]">
+                <CheckCircle2 className="w-10 h-10 animate-bounce" />
+              </div>
 
-            <div className="space-y-2">
-              <span className="inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                Order Successful! 🎉
-              </span>
-              <h2 className="text-2xl sm:text-3xl font-black text-white font-mono">
-                Order Received
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto leading-relaxed">
-                Thank you, <strong className="text-white">{orderSuccessModal.customerName}</strong>! Your order has been placed and is currently awaiting manual payment verification.
-              </p>
-            </div>
-
-            {/* Prominent Order Code Box */}
-            <div className="p-5 rounded-2xl bg-[#070e24] border-2 border-cyan-400/50 space-y-3 shadow-lg shadow-cyan-950/40">
-              <span className="text-xs font-semibold text-slate-400 block uppercase tracking-wider">
-                Your Order Reference Code
-              </span>
-              <div className="flex items-center justify-center gap-3">
-                <span className="font-mono text-2xl sm:text-3xl font-black text-cyan-300 select-all tracking-wider">
-                  {orderSuccessModal.orderNumber}
+              <div className="space-y-2">
+                <span className="inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  Order Successful! 🎉
                 </span>
+                <h2 className="text-2xl sm:text-3xl font-black text-white font-mono">
+                  Order Received
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto leading-relaxed">
+                  Thank you, <strong className="text-white">{orderSuccessModal.customerName}</strong>! Your order has been placed and is currently awaiting manual payment verification.
+                </p>
+              </div>
+
+              {/* Prominent Order Code Box */}
+              <div className="p-5 rounded-2xl bg-[#070e24] border-2 border-cyan-400/50 space-y-3 shadow-lg shadow-cyan-950/40">
+                <span className="text-xs font-semibold text-slate-400 block uppercase tracking-wider">
+                  Your Order Reference Code
+                </span>
+                <div className="flex items-center justify-center gap-3">
+                  <span className="font-mono text-2xl sm:text-3xl font-black text-cyan-300 select-all tracking-wider">
+                    {orderSuccessModal.orderNumber}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyModalCode(orderSuccessModal.orderNumber)}
+                    className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 transition-all flex items-center gap-1.5 active:scale-95 shadow-sm"
+                    title="Copy order code"
+                  >
+                    {copiedModalCode ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
+                        <span className="text-emerald-400">Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Please save this code to check your order status or request customer support.
+                </p>
+              </div>
+
+              {/* Summary Details */}
+              <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5 text-xs text-slate-300 space-y-1.5 text-left">
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Payment Channel:</span>
+                  <span className="font-semibold text-white">{orderSuccessModal.paymentMethod}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Total Amount:</span>
+                  <span className="font-mono font-bold text-cyan-300">
+                    {orderSuccessModal.totalAmount.toLocaleString()} {orderSuccessModal.currency}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Contact Mobile:</span>
+                  <span className="font-mono text-white">{orderSuccessModal.customerPhone}</span>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="space-y-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => handleCopyModalCode(orderSuccessModal.orderNumber)}
-                  className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 transition-all flex items-center gap-1.5 active:scale-95 shadow-sm"
-                  title="Copy order code"
+                  onClick={() => router.push(`/order-confirmation/${encodeURIComponent(orderSuccessModal.orderNumber)}`)}
+                  className="w-full py-3.5 rounded-xl font-bold text-xs sm:text-sm text-white btn-primary flex items-center justify-center gap-2 shadow-lg shadow-blue-500/30"
                 >
-                  {copiedModalCode ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-emerald-400 stroke-[3]" />
-                      <span className="text-emerald-400">Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy</span>
-                    </>
-                  )}
+                  <span>Track Order & View Confirmation</span>
+                  <ArrowRight className="w-4 h-4" />
                 </button>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                Please save this code to check your order status or request customer support.
-              </p>
-            </div>
 
-            {/* Summary Details */}
-            <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5 text-xs text-slate-300 space-y-1.5 text-left">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Payment Channel:</span>
-                <span className="font-semibold text-white">{orderSuccessModal.paymentMethod}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Total Amount:</span>
-                <span className="font-mono font-bold text-cyan-300">
-                  {orderSuccessModal.totalAmount.toLocaleString()} {orderSuccessModal.currency}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Contact Mobile:</span>
-                <span className="font-mono text-white">{orderSuccessModal.customerPhone}</span>
-              </div>
-            </div>
+                {(user || autoSignup) && (
+                  <button
+                    type="button"
+                    onClick={() => router.push("/account/orders")}
+                    className="w-full py-3 rounded-xl font-bold text-xs bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30 transition-all flex items-center justify-center gap-2"
+                  >
+                    <Package className="w-4 h-4" />
+                    <span>View in My Account (Purchased Keys)</span>
+                  </button>
+                )}
 
-            {/* Action Buttons */}
-            <div className="space-y-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => router.push(`/order-confirmation/${encodeURIComponent(orderSuccessModal.orderNumber)}`)}
-                className="w-full py-3.5 rounded-xl font-bold text-xs sm:text-sm text-white btn-primary flex items-center justify-center gap-2 shadow-lg shadow-blue-500/30"
-              >
-                <span>Track Order & View Confirmation</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              {(user || autoSignup) && (
                 <button
                   type="button"
-                  onClick={() => router.push("/account/orders")}
-                  className="w-full py-3 rounded-xl font-bold text-xs bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30 transition-all flex items-center justify-center gap-2"
+                  onClick={() => router.push("/products")}
+                  className="w-full py-3 rounded-xl font-semibold text-xs text-slate-300 btn-secondary"
                 >
-                  <Package className="w-4 h-4" />
-                  <span>View in My Account (Purchased Keys)</span>
+                  Continue Browsing Store
                 </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => router.push("/products")}
-                className="w-full py-3 rounded-xl font-semibold text-xs text-slate-300 btn-secondary"
-              >
-                Continue Browsing Store
-              </button>
+              </div>
             </div>
           </div>
-        </div>
       )}
-    </div>
-  );
+        </div>
+      );
 }

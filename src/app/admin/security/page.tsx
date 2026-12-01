@@ -112,11 +112,10 @@ export default function SecurityCenterPage() {
       {/* Status Notifications */}
       {statusMessage && (
         <div
-          className={`p-4 rounded-2xl border text-xs flex items-center gap-2.5 ${
-            statusMessage.type === "success"
+          className={`p-4 rounded-2xl border text-xs flex items-center gap-2.5 ${statusMessage.type === "success"
               ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
               : "bg-red-500/10 border-red-500/30 text-red-300"
-          }`}
+            }`}
         >
           {statusMessage.type === "success" ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -138,7 +137,7 @@ export default function SecurityCenterPage() {
           </div>
           <div className="text-xl font-black text-white">10 Attempts Max</div>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Locked for 15 minutes after 10 failed passwords. Google reCAPTCHA v3 invisible automated risk scoring and tarpit anti-timing delay active.
+            Locked for 15 minutes after 10 failed passwords. Google reCAPTCHA v2 challenge verification and tarpit anti-timing delay active.
           </p>
         </div>
 
@@ -151,7 +150,7 @@ export default function SecurityCenterPage() {
           </div>
           <div className="text-xl font-black text-white">5 Attempts Max</div>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Locked for 30 minutes after 5 failed admin logins. Google reCAPTCHA v3 risk scoring enforced. All security events logged to audit ledger.
+            Locked for 30 minutes after 5 failed admin logins. Google reCAPTCHA v2 challenge enforced after threshold triggers. All security events logged to audit ledger.
           </p>
         </div>
 
@@ -183,25 +182,22 @@ export default function SecurityCenterPage() {
           <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/5 border border-white/10 text-xs">
             <button
               onClick={() => setFilterScope("ALL")}
-              className={`px-3 py-1 rounded-lg font-semibold transition-colors ${
-                filterScope === "ALL" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
-              }`}
+              className={`px-3 py-1 rounded-lg font-semibold transition-colors ${filterScope === "ALL" ? "bg-blue-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
             >
               All
             </button>
             <button
               onClick={() => setFilterScope("customer")}
-              className={`px-3 py-1 rounded-lg font-semibold transition-colors ${
-                filterScope === "customer" ? "bg-cyan-600 text-white" : "text-slate-400 hover:text-white"
-              }`}
+              className={`px-3 py-1 rounded-lg font-semibold transition-colors ${filterScope === "customer" ? "bg-cyan-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
             >
               Customer
             </button>
             <button
               onClick={() => setFilterScope("admin")}
-              className={`px-3 py-1 rounded-lg font-semibold transition-colors ${
-                filterScope === "admin" ? "bg-rose-600 text-white" : "text-slate-400 hover:text-white"
-              }`}
+              className={`px-3 py-1 rounded-lg font-semibold transition-colors ${filterScope === "admin" ? "bg-rose-600 text-white" : "text-slate-400 hover:text-white"
+                }`}
             >
               Admin
             </button>
@@ -234,46 +230,45 @@ export default function SecurityCenterPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {filteredLockouts.map((item) => (
-                  <tr key={item.ip} className="hover:bg-white/[0.02] transition-colors">
-                    <td className="py-3.5 px-4 font-mono font-bold text-white flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-                      <span>{item.ip}</span>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                          item.scope === "admin"
-                            ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                            : "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
-                        }`}
-                      >
-                        {item.scope}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-300 font-mono">
-                      {item.target || "N/A"}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <span className="font-bold text-rose-400">{item.failedAttempts} attempts</span>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-300 font-mono flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" />
-                      <span>{formatSeconds(item.remainingSeconds)}</span>
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        onClick={() => handleUnblock(item.ip)}
-                        disabled={actionLoading === item.ip}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                      >
-                        <Unlock className="w-3.5 h-3.5" />
-                        <span>{actionLoading === item.ip ? "Unlocking..." : "Unblock"}</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
+                    {filteredLockouts.map((item, idx) => (
+                      <tr key={`${item.scope}_${item.ip}_${item.target || idx}`} className="hover:bg-white/[0.02] transition-colors">
+                        <td className="py-3.5 px-4 font-mono font-bold text-white flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                          <span>{item.ip}</span>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${item.scope === "admin"
+                                ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                                : "bg-cyan-500/20 text-cyan-300 border border-cyan-500/30"
+                              }`}
+                          >
+                            {item.scope}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-300 font-mono">
+                          {item.target || "N/A"}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="font-bold text-rose-400">{item.failedAttempts} attempts</span>
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-300 font-mono flex items-center gap-1.5">
+                          <Clock className="w-3.5 h-3.5 text-slate-500" />
+                          <span>{formatSeconds(item.remainingSeconds)}</span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right">
+                          <button
+                            onClick={() => handleUnblock(item.ip)}
+                            disabled={actionLoading === item.ip}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                          >
+                            <Unlock className="w-3.5 h-3.5" />
+                            <span>{actionLoading === item.ip ? "Unlocking..." : "Unblock"}</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
             </table>
           </div>
         )}

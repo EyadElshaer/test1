@@ -8,6 +8,10 @@ const COOKIE_NAME = process.env.ADMIN_SESSION_COOKIE || "premikeys_admin_session
 const SESSION_EXPIRY_HOURS = 12; // 12-hour absolute session expiration
 const SESSION_IDLE_TIMEOUT_MS = 4 * 60 * 60 * 1000; // 4-hour inactivity timeout
 
+export function hashSessionToken(rawToken: string): string {
+  return `sha256:${crypto.createHash("sha256").update(rawToken).digest("hex")}`;
+}
+
 export interface AuthenticatedAdmin {
   id: string;
   username: string;
@@ -27,7 +31,13 @@ export async function createAdminSession(
   // Session rotation: if the client already holds an admin session cookie, destroy the old session first
   const existingToken = cookieStore.get(COOKIE_NAME)?.value;
   if (existingToken) {
-    await prisma.adminSession.deleteMany({ where: { token: existingToken } }).catch(() => {});
+    await prisma.adminSession
+      .deleteMany({
+        where: {
+          token: { in: [hashSessionToken(existingToken), existingToken] },
+        },
+      })
+      .catch(() => { });
   }
 
   // Prune any expired sessions for this admin
@@ -38,16 +48,17 @@ export async function createAdminSession(
         expiresAt: { lt: new Date() },
       },
     })
-    .catch(() => {});
+    .catch(() => { });
 
   const token = crypto.randomBytes(32).toString("hex");
+  const tokenHash = hashSessionToken(token);
   const expiresAt = new Date(Date.now() + SESSION_EXPIRY_HOURS * 60 * 60 * 1000);
   const meta = reqHeaders ? await extractClientMeta(reqHeaders) : null;
 
   await prisma.adminSession.create({
     data: {
       adminId,
-      token,
+      token: tokenHash,
       expiresAt,
       ipAddress: ipAddress || meta?.ipAddress || null,
       userAgent: meta?.userAgent || null,
@@ -79,59 +90,66 @@ export async function getAdminSession(): Promise<AuthenticatedAdmin | null> {
     const token = cookieStore.get(COOKIE_NAME)?.value;
     if (!token) return null;
 
-    const session = await prisma.adminSession.findUnique({
-      where: { token },
-      include: {
-        admin: {
-          select: {
-            id: true,
-            username: true,
-            email: true,
-            role: true,
-            permissions: true,
-            mustChangePassword: true,
-          },
-        },
-      },
-    });
+      const tokenHash = hashSessionToken(token);
+      const adminSelect = {
+        id: true,
+        username: true,
+        email: true,
+        role: true,
+        permissions: true,
+        mustChangePassword: true,
+      };
 
-    if (!session) return null;
+      let session = await prisma.adminSession.findUnique({
+        where: { token: tokenHash },
+        include: { admin: { select: adminSelect } },
+      });
 
-    const now = new Date();
+      // Backward compatibility for legacy unhashed tokens / integration fixtures
+      if(!session) {
+        session = await prisma.adminSession.findUnique({
+          where: { token },
+          include: { admin: { select: adminSelect } },
+        });
+      }
 
-    // 1. Check absolute session expiration
-    if (session.expiresAt < now) {
-      await prisma.adminSession.delete({ where: { token } }).catch(() => {});
-      return null;
-    }
+    if(!session) return null;
+
+      const now = new Date();
+
+      // 1. Check absolute session expiration
+      if(session.expiresAt < now) {
+    await prisma.adminSession.delete({ where: { id: session.id } }).catch(() => { });
+    return null;
+  }
 
     // 2. Check inactivity timeout (4 hours)
     if (
-      session.lastActiveAt &&
-      now.getTime() - new Date(session.lastActiveAt).getTime() > SESSION_IDLE_TIMEOUT_MS
-    ) {
-      await prisma.adminSession.delete({ where: { token } }).catch(() => {});
-      return null;
-    }
-
-    // Touch lastActiveAt periodically (every 2 minutes)
-    if (
-      !session.lastActiveAt ||
-      now.getTime() - new Date(session.lastActiveAt).getTime() > 2 * 60 * 1000
-    ) {
-      prisma.adminSession
-        .update({
-          where: { token },
-          data: { lastActiveAt: now },
-        })
-        .catch(() => {});
-    }
-
-    return session.admin;
-  } catch (error) {
-    console.error("Error verifying admin session:", error);
+    session.lastActiveAt &&
+    now.getTime() - new Date(session.lastActiveAt).getTime() > SESSION_IDLE_TIMEOUT_MS
+  ) {
+    await prisma.adminSession.delete({ where: { id: session.id } }).catch(() => { });
     return null;
   }
+
+  // Touch lastActiveAt periodically (every 2 minutes)
+  if (
+    !session.lastActiveAt ||
+    now.getTime() - new Date(session.lastActiveAt).getTime() > 2 * 60 * 1000
+  ) {
+    prisma.adminSession
+      .update({
+        where: { id: session.id },
+        data: { lastActiveAt: now },
+      })
+      .catch(() => { });
+  }
+
+  return session.admin;
+} catch (error) {
+  console.error("Error verifying admin session:", error);
+  return null;
+}
 }
 
 /**
@@ -217,7 +235,7 @@ export async function invalidateAllAdminSessions(adminId: string, keepCurrentCoo
       await prisma.adminSession.deleteMany({
         where: {
           adminId,
-          token: { not: currentToken },
+          token: { notIn: [hashSessionToken(currentToken), currentToken] },
         },
       });
     } else {
@@ -228,39 +246,42 @@ export async function invalidateAllAdminSessions(adminId: string, keepCurrentCoo
   }
 }
 
-export async function destroyAdminSession() {
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get(COOKIE_NAME)?.value;
-    if (token) {
-      const session = await prisma.adminSession.findUnique({ where: { token } });
-      if (session) {
-        await logAdminAudit(session.adminId, "LOGOUT", "Admin logged out");
+  export async function destroyAdminSession(ipAddress?: string) {
+    try {
+      const cookieStore = await cookies();
+      const token = cookieStore.get(COOKIE_NAME)?.value;
+      if (token) {
+        const tokenHash = hashSessionToken(token);
+        const session =
+          (await prisma.adminSession.findUnique({ where: { token: tokenHash } })) ||
+          (await prisma.adminSession.findUnique({ where: { token } }));
+        if (session) {
+          await logAdminAudit(session.adminId, "LOGOUT", "Admin logged out", ipAddress);
+          await prisma.adminSession.delete({ where: { id: session.id } }).catch(() => { });
+        }
+        cookieStore.delete(COOKIE_NAME);
       }
-      await prisma.adminSession.delete({ where: { token } }).catch(() => {});
-      cookieStore.delete(COOKIE_NAME);
+    } catch (error) {
+      console.error("Error destroying session:", error);
     }
-  } catch (error) {
-    console.error("Error destroying session:", error);
   }
-}
 
-export async function logAdminAudit(
-  adminId: string | null,
-  action: string,
-  details?: string,
-  ipAddress?: string
-) {
-  try {
-    await prisma.adminAuditLog.create({
-      data: {
-        adminId,
-        action,
-        details: typeof details === "object" ? JSON.stringify(details) : details,
-        ipAddress,
-      },
-    });
-  } catch (err) {
-    console.error("Failed to write admin audit log:", err);
+  export async function logAdminAudit(
+    adminId: string | null,
+    action: string,
+    details?: string,
+    ipAddress?: string
+  ) {
+    try {
+      await prisma.adminAuditLog.create({
+        data: {
+          adminId,
+          action,
+          details: typeof details === "object" ? JSON.stringify(details) : details,
+          ipAddress,
+        },
+      });
+    } catch (err) {
+      console.error("Failed to write admin audit log:", err);
+    }
   }
-}

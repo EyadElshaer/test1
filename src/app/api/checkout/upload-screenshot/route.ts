@@ -7,8 +7,8 @@ import { isValidImageBuffer } from "@/lib/sanitizer";
 import { getClientIp } from "@/lib/security";
 import { checkRateLimit } from "@/lib/rateLimit";
 
-const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB allowance
-const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/jpg", "image/gif"];
+const MAX_FILE_SIZE = 8 * 1024 * 1024; // 8MB limit
+const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/jpg"];
 
 export async function POST(req: Request) {
   try {
@@ -23,7 +23,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const formData = await req.formData();
+    const formData = await req.formData().catch(() => null);
+    if (!formData) {
+      return NextResponse.json({ error: "Invalid multipart form data." }, { status: 400 });
+    }
     const file = formData.get("screenshot") as File | null;
 
     if (!file) {
@@ -39,7 +42,7 @@ export async function POST(req: Request) {
 
     if (file.size > MAX_FILE_SIZE) {
       return NextResponse.json(
-        { error: "File size exceeds the limit. Please upload a smaller screenshot." },
+        { error: "File size exceeds the 8MB limit. Please upload a smaller screenshot." },
         { status: 400 }
       );
     }
@@ -49,47 +52,47 @@ export async function POST(req: Request) {
 
     // Deep Magic Byte / File Signature Validation (prevents file spoofing & web shells)
     const magicCheck = isValidImageBuffer(buffer);
-    if (!magicCheck.valid) {
-      return NextResponse.json(
-        { error: "File validation failed: The file content does not match a valid image format." },
-        { status: 400 }
-      );
-    }
-
-    const actualMime = magicCheck.detectedMime || file.type || "image/jpeg";
-    const ext = actualMime === "image/png" ? "png" : actualMime === "image/webp" ? "webp" : "jpg";
-    const filename = `proof_${Date.now()}_${crypto.randomBytes(12).toString("hex")}.${ext}`;
-
-    // 1. Persist screenshot reliably to PostgreSQL database
-    await prisma.uploadedFile.create({
-      data: {
-        filename,
-        mimeType: actualMime,
-        data: buffer,
-        size: buffer.length,
-        category: "screenshot",
-      },
-    });
-
-    // 2. Best-effort write to local filesystem if writable
-    try {
-      const storageDir = path.join(process.cwd(), "storage", "screenshots");
-      if (!fs.existsSync(storageDir)) {
-        fs.mkdirSync(storageDir, { recursive: true });
+      if (!magicCheck.valid || magicCheck.detectedMime === "image/gif") {
+        return NextResponse.json(
+          { error: "File validation failed: Only JPEG, PNG, and WebP images are allowed." },
+          { status: 400 }
+        );
       }
-      const filePath = path.join(storageDir, filename);
-      fs.writeFileSync(filePath, buffer);
-    } catch (fsErr) {
-      console.warn("Storage directory write skipped (read-only environment):", fsErr);
-    }
 
-    return NextResponse.json({
-      success: true,
-      fileKey: filename,
-      url: `/api/admin/screenshots/${filename}`,
-    });
-  } catch (error: any) {
-    console.error("Screenshot upload failed:", error);
-    return NextResponse.json({ error: error?.message || "Failed to upload payment screenshot." }, { status: 500 });
+      const actualMime = magicCheck.detectedMime || file.type || "image/jpeg";
+      const ext = actualMime === "image/png" ? "png" : actualMime === "image/webp" ? "webp" : "jpg";
+      const filename = `proof_${Date.now()}_${crypto.randomBytes(12).toString("hex")}.${ext}`;
+
+      // 1. Persist screenshot reliably to PostgreSQL database
+      await prisma.uploadedFile.create({
+        data: {
+          filename,
+          mimeType: actualMime,
+          data: buffer,
+          size: buffer.length,
+          category: "screenshot",
+        },
+      });
+
+      // 2. Best-effort write to local filesystem if writable
+      try {
+        const storageDir = path.join(process.cwd(), "storage", "screenshots");
+        if (!fs.existsSync(storageDir)) {
+          fs.mkdirSync(storageDir, { recursive: true });
+        }
+        const filePath = path.join(storageDir, filename);
+        fs.writeFileSync(filePath, buffer);
+      } catch (fsErr) {
+        console.warn("Storage directory write skipped (read-only environment):", fsErr);
+      }
+
+      return NextResponse.json({
+        success: true,
+        fileKey: filename,
+        url: `/api/admin/screenshots/${filename}`,
+      });
+    } catch (error) {
+      console.error("Screenshot upload failed:", error);
+      return NextResponse.json({ error: "Failed to upload payment screenshot." }, { status: 500 });
+    }
   }
-}

@@ -17,7 +17,10 @@ export async function GET() {
       },
     });
 
-    return NextResponse.json({ success: true, categories });
+    return NextResponse.json(
+      { success: true, categories },
+      { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } }
+    );
   } catch (error) {
     console.error("Failed to load categories:", error);
     return NextResponse.json({ error: "Failed to load categories." }, { status: 500 });

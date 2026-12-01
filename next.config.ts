@@ -1,8 +1,13 @@
 import type { NextConfig } from "next";
 
+const isProd = process.env.NODE_ENV === "production";
+const scriptSrc = isProd
+  ? "script-src 'self' 'unsafe-inline' blob: https://www.google.com https://www.gstatic.com https://recaptcha.google.com https://www.recaptcha.net https://accounts.google.com"
+  : "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.google.com https://www.gstatic.com https://recaptcha.google.com https://www.recaptcha.net https://accounts.google.com";
+
 const cspDirectives = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://www.google.com https://www.gstatic.com https://recaptcha.google.com https://www.recaptcha.net https://accounts.google.com",
+  scriptSrc,
   "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://www.gstatic.com https://accounts.google.com",
   "font-src 'self' data: https://fonts.gstatic.com",

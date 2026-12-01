@@ -16,18 +16,30 @@ function getCaptchaSecret(): string {
 // Characters excluding ambiguous ones (no 0/O, 1/I/l, 8/B confusion)
 const CHAR_SET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
-// In-memory cache for consumed token signatures to prevent replay attacks
+// In-memory cache for consumed token signatures to prevent replay attacks (lazy cleanup, Workers-safe)
+const MAX_CONSUMED_TOKENS = 10_000;
 const consumedTokens = new Map<string, number>();
+let lastCaptchaCleanupAt = 0;
 
-// Periodic cleanup of expired consumed tokens
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, exp] of consumedTokens.entries()) {
-    if (exp <= now) {
-      consumedTokens.delete(key);
+  function pruneConsumedTokens(now: number) {
+    if (now - lastCaptchaCleanupAt < 60_000 && consumedTokens.size < MAX_CONSUMED_TOKENS) {
+      return;
     }
+    lastCaptchaCleanupAt = now;
+    for (const [key, exp] of consumedTokens.entries()) {
+      if (exp <= now) {
+        consumedTokens.delete(key);
+      }
+    }
+if (consumedTokens.size >= MAX_CONSUMED_TOKENS) {
+  let evicted = 0;
+  for (const k of consumedTokens.keys()) {
+    consumedTokens.delete(k);
+    evicted++;
+    if (evicted >= 100) break;
   }
-}, 60 * 1000);
+}
+}
 
 export interface CaptchaChallenge {
   token: string;
@@ -163,34 +175,36 @@ export function verifyCaptcha(
     }
 
     // Check expiry
-    if (Date.now() > payload.exp) {
-      return { valid: false, error: "Verification code has expired. Please refresh the code." };
+      const now = Date.now();
+      pruneConsumedTokens(now);
+      if (now > payload.exp) {
+        return { valid: false, error: "Verification code has expired. Please refresh the code." };
+      }
+
+      // Check if token was already used (replay prevention)
+      if (consumedTokens.has(payload.sig)) {
+        return { valid: false, error: "Verification code has already been used. Please refresh." };
+      }
+
+      // Recompute signature for user's answer
+      const cleanAnswer = answer.trim().toLowerCase();
+      const expectedSig = crypto
+        .createHmac("sha256", getCaptchaSecret())
+        .update(`${cleanAnswer}:${payload.exp}:${payload.salt}`)
+        .digest("hex");
+
+      const sigBufferA = Buffer.from(expectedSig, "utf-8");
+      const sigBufferB = Buffer.from(payload.sig, "utf-8");
+
+      if (sigBufferA.length !== sigBufferB.length || !crypto.timingSafeEqual(sigBufferA, sigBufferB)) {
+        return { valid: false, error: "Incorrect verification code. Please try again." };
+      }
+
+      // Mark as consumed
+      consumedTokens.set(payload.sig, payload.exp);
+
+      return { valid: true };
+    } catch (err) {
+      return { valid: false, error: "Verification failed. Please try again." };
     }
-
-    // Check if token was already used (replay prevention)
-    if (consumedTokens.has(payload.sig)) {
-      return { valid: false, error: "Verification code has already been used. Please refresh." };
-    }
-
-    // Recompute signature for user's answer
-    const cleanAnswer = answer.trim().toLowerCase();
-    const expectedSig = crypto
-      .createHmac("sha256", getCaptchaSecret())
-      .update(`${cleanAnswer}:${payload.exp}:${payload.salt}`)
-      .digest("hex");
-
-    const sigBufferA = Buffer.from(expectedSig, "utf-8");
-    const sigBufferB = Buffer.from(payload.sig, "utf-8");
-
-    if (sigBufferA.length !== sigBufferB.length || !crypto.timingSafeEqual(sigBufferA, sigBufferB)) {
-      return { valid: false, error: "Incorrect verification code. Please try again." };
-    }
-
-    // Mark as consumed
-    consumedTokens.set(payload.sig, payload.exp);
-
-    return { valid: true };
-  } catch (err) {
-    return { valid: false, error: "Verification failed. Please try again." };
   }
-}

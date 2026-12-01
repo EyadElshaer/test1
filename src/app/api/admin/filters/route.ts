@@ -44,6 +44,9 @@ export async function POST(req: Request) {
     }
 
     const cleanKey = String(attributeKey).trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+    if (!cleanKey) {
+      return NextResponse.json({ error: "attributeKey must contain alphanumeric characters." }, { status: 400 });
+    }
 
     const existing = await prisma.filterGroup.findUnique({
       where: { attributeKey: cleanKey },

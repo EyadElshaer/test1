@@ -30,8 +30,10 @@ export const SECURITY_CONFIG = {
 };
 
 // In-memory security records keyed by IP and/or target account (persisted on globalThis across route workers/HMR)
+const MAX_SECURITY_KEYS = 10_000;
 const globalForSecurity = globalThis as unknown as {
   premikeysSecurityMap?: Map<string, SecurityRecord>;
+  premikeysSecurityCleanupAt?: number;
 };
 
 const securityMap =
@@ -41,39 +43,59 @@ if (!globalForSecurity.premikeysSecurityMap) {
   globalForSecurity.premikeysSecurityMap = securityMap;
 }
 
-// Cleanup stale records every 5 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, record] of securityMap.entries()) {
-    if (record.lockedUntil && record.lockedUntil <= now) {
-      record.isLocked = false;
-      record.failedAttempts = 0;
-      delete record.lockedUntil;
-    } else if (!record.isLocked && now - record.lastAttemptAt > 60 * 60 * 1000) {
-      securityMap.delete(key);
+  /**
+   * Lazily prune expired/stale security records (Workers-compatible, no global setInterval).
+   */
+  function pruneSecurityMap(now: number): void {
+    const lastCleanup = globalForSecurity.premikeysSecurityCleanupAt ?? 0;
+    if (now - lastCleanup < 60_000 && securityMap.size < MAX_SECURITY_KEYS) {
+      return;
     }
+    globalForSecurity.premikeysSecurityCleanupAt = now;
+
+    for (const [key, record] of securityMap.entries()) {
+      if (record.lockedUntil && record.lockedUntil <= now) {
+        securityMap.delete(key);
+      } else if (!record.isLocked && now - record.lastAttemptAt > 60 * 60 * 1000) {
+        securityMap.delete(key);
+      }
+    }
+
+if (securityMap.size >= MAX_SECURITY_KEYS) {
+  let evicted = 0;
+  for (const k of securityMap.keys()) {
+    securityMap.delete(k);
+    evicted++;
+    if (evicted >= 100) break;
   }
-}, 5 * 60 * 1000);
+}
+}
 
 /**
- * Accurately extract client IP address across standard proxies, Cloudflare, Nginx, and Vercel
+ * Accurately extract and normalize client IP address across standard proxies, Cloudflare, Nginx, and Vercel
  */
 export function getClientIp(reqOrHeaders: Request | Headers): string {
   const headers = reqOrHeaders instanceof Headers ? reqOrHeaders : reqOrHeaders.headers;
 
-  const cfConnectingIp = headers.get("cf-connecting-ip");
-  if (cfConnectingIp && cfConnectingIp.trim()) {
-    return cfConnectingIp.trim();
-  }
+  const sanitizeIp = (raw: string | null): string | null => {
+    if (!raw) return null;
+    const cleaned = raw
+      .trim()
+      .replace(/^::ffff:/, "")
+      .replace(/[^0-9a-fA-F.:]/g, "")
+      .slice(0, 45);
+    return cleaned || null;
+  };
 
-  const realIp = headers.get("x-real-ip");
-  if (realIp && realIp.trim()) {
-    return realIp.trim();
-  }
+  const cfConnectingIp = sanitizeIp(headers.get("cf-connecting-ip"));
+  if (cfConnectingIp) return cfConnectingIp;
+
+  const realIp = sanitizeIp(headers.get("x-real-ip"));
+  if (realIp) return realIp;
 
   const forwarded = headers.get("x-forwarded-for");
   if (forwarded && forwarded.trim()) {
-    const firstIp = forwarded.split(",")[0].trim();
+    const firstIp = sanitizeIp(forwarded.split(",")[0]);
     if (firstIp) return firstIp;
   }
 
@@ -95,7 +117,8 @@ export function checkLoginSecurity(
   message?: string;
 } {
   const now = Date.now();
-  const config = SECURITY_CONFIG[scope];
+  pruneSecurityMap(now);
+  const config = SECURITY_CONFIG[scope] ?? SECURITY_CONFIG.customer;
 
   const ipKey = `${scope}_ip_${ip}`;
   const targetKey = targetIdentifier ? `${scope}_target_${targetIdentifier.toLowerCase()}` : null;
@@ -116,7 +139,6 @@ export function checkLoginSecurity(
         message: `Too many failed login attempts. Your IP address is temporarily restricted for security. Please try again in ${minutes} minute${minutes > 1 ? "s" : ""}.`,
       };
     } else {
-      // Lock expired
       ipRecord.isLocked = false;
       ipRecord.failedAttempts = 0;
       delete ipRecord.lockedUntil;
@@ -142,8 +164,13 @@ export function checkLoginSecurity(
     }
   }
 
-  // Evaluate failed count
-  const failedAttempts = Math.max(ipRecord?.failedAttempts || 0, targetRecord?.failedAttempts || 0);
+  // Evaluate active (non-expired window) failed counts
+  const activeIpFailures =
+    ipRecord && now - ipRecord.lastAttemptAt <= config.windowMs ? ipRecord.failedAttempts : 0;
+  const activeTargetFailures =
+    targetRecord && now - targetRecord.lastAttemptAt <= config.windowMs ? targetRecord.failedAttempts : 0;
+
+  const failedAttempts = Math.max(activeIpFailures, activeTargetFailures);
   const requiresCaptcha = failedAttempts >= config.captchaThreshold;
   const remainingAttempts = Math.max(0, config.maxFailedAttempts - failedAttempts);
 
@@ -170,7 +197,8 @@ export async function recordFailedLogin(
   message: string;
 }> {
   const now = Date.now();
-  const config = SECURITY_CONFIG[scope];
+  pruneSecurityMap(now);
+  const config = SECURITY_CONFIG[scope] ?? SECURITY_CONFIG.customer;
   const ipKey = `${scope}_ip_${ip}`;
   const targetKey = targetIdentifier ? `${scope}_target_${targetIdentifier.toLowerCase()}` : null;
 
@@ -190,12 +218,10 @@ export async function recordFailedLogin(
     if (targetIdentifier) ipRecord.target = targetIdentifier;
   }
 
-  // Check if IP reached lockout threshold
   if (ipRecord.failedAttempts >= config.maxFailedAttempts) {
     ipRecord.isLocked = true;
     ipRecord.lockedUntil = now + config.lockoutDurationMs;
 
-    // Log admin security audit for this incident
     try {
       await logAdminAudit(
         null,
@@ -210,8 +236,9 @@ export async function recordFailedLogin(
   securityMap.set(ipKey, ipRecord);
 
   // Update target record as well
+  let targetRecord: SecurityRecord | undefined;
   if (targetKey) {
-    let targetRecord = securityMap.get(targetKey);
+    targetRecord = securityMap.get(targetKey);
     if (!targetRecord || (targetRecord.lastAttemptAt && now - targetRecord.lastAttemptAt > config.windowMs)) {
       targetRecord = {
         failedAttempts: 1,
@@ -228,14 +255,31 @@ export async function recordFailedLogin(
     if (targetRecord.failedAttempts >= config.maxFailedAttempts) {
       targetRecord.isLocked = true;
       targetRecord.lockedUntil = now + config.lockoutDurationMs;
+      try {
+        await logAdminAudit(
+          null,
+          "SECURITY_IP_LOCKOUT",
+          `Account "${targetIdentifier}" was temporarily locked out after ${targetRecord.failedAttempts} failed ${scope} login attempts (Last IP: ${ip}).`,
+          ip
+        );
+      } catch (e) {
+        console.warn("Failed to log target lockout audit:", e);
+      }
     }
     securityMap.set(targetKey, targetRecord);
   }
 
-  const isLocked = ipRecord.isLocked;
-  const retryAfterSeconds = isLocked && ipRecord.lockedUntil ? Math.ceil((ipRecord.lockedUntil - now) / 1000) : 0;
-  const remainingAttempts = Math.max(0, config.maxFailedAttempts - ipRecord.failedAttempts);
-  const requiresCaptcha = ipRecord.failedAttempts >= config.captchaThreshold;
+  const ipLocked = ipRecord.isLocked;
+  const targetLocked = Boolean(targetRecord?.isLocked);
+  const isLocked = ipLocked || targetLocked;
+  const effectiveLockedUntil = Math.max(
+    ipLocked && ipRecord.lockedUntil ? ipRecord.lockedUntil : 0,
+    targetLocked && targetRecord?.lockedUntil ? targetRecord.lockedUntil : 0
+  );
+  const maxAttemptsSeen = Math.max(ipRecord.failedAttempts, targetRecord?.failedAttempts || 0);
+  const retryAfterSeconds = isLocked && effectiveLockedUntil ? Math.ceil((effectiveLockedUntil - now) / 1000) : 0;
+  const remainingAttempts = Math.max(0, config.maxFailedAttempts - maxAttemptsSeen);
+  const requiresCaptcha = maxAttemptsSeen >= config.captchaThreshold;
 
   if (isLocked) {
     const minutes = Math.ceil(retryAfterSeconds / 60);
@@ -244,15 +288,15 @@ export async function recordFailedLogin(
       requiresCaptcha: true,
       remainingAttempts: 0,
       retryAfterSeconds,
-      message: `Security Lockout: Your IP address has been temporarily restricted due to repeated incorrect password attempts. Please wait ${minutes} minute${minutes > 1 ? "s" : ""} before trying again.`,
+      message: `Security Lockout: Access has been temporarily restricted due to repeated incorrect password attempts. Please wait ${minutes} minute${minutes > 1 ? "s" : ""} before trying again.`,
     };
   }
 
   let warningMessage = "Incorrect password. Please try again.";
   if (requiresCaptcha) {
-    warningMessage = `Incorrect password. Security challenge required. (${remainingAttempts} attempt${remainingAttempts === 1 ? "" : "s"} remaining before temporary IP lockout)`;
+    warningMessage = `Incorrect password. Security challenge required. (${remainingAttempts} attempt${remainingAttempts === 1 ? "" : "s"} remaining before temporary lockout)`;
   } else if (remainingAttempts <= 5) {
-    warningMessage = `Incorrect password. ${remainingAttempts} attempt${remainingAttempts === 1 ? "" : "s"} remaining before your IP is restricted.`;
+    warningMessage = `Incorrect password. ${remainingAttempts} attempt${remainingAttempts === 1 ? "" : "s"} remaining before temporary restriction.`;
   }
 
   return {
@@ -303,13 +347,21 @@ export function getActiveLockouts(): Array<{
   lockedUntil: string;
 }> {
   const now = Date.now();
-  const list: any[] = [];
+  pruneSecurityMap(now);
+  const list: Array<{
+    ip: string;
+    scope: "customer" | "admin";
+    target?: string;
+    failedAttempts: number;
+    remainingSeconds: number;
+    lockedUntil: string;
+  }> = [];
 
   for (const [key, record] of securityMap.entries()) {
     if (record.isLocked && record.lockedUntil && record.lockedUntil > now) {
       const remainingSeconds = Math.ceil((record.lockedUntil - now) / 1000);
       const isIpKey = key.includes("_ip_");
-      const ip = isIpKey ? key.split("_ip_")[1] : "Multiple/Account";
+      const ip = isIpKey ? key.split("_ip_")[1] : `Account:${record.target || "unknown"}`;
 
       list.push({
         ip,
@@ -326,25 +378,37 @@ export function getActiveLockouts(): Array<{
 }
 
 /**
- * Admin manual unblock function
+ * Admin manual unblock function (exact IP or target match only)
  */
 export function unblockIp(ipOrIdentifier: string): boolean {
-  let unblocked = false;
-  const needle = ipOrIdentifier.toLowerCase();
-  for (const [key, record] of Array.from(securityMap.entries())) {
-    if (key.includes(needle) || (record.target && record.target.toLowerCase() === needle)) {
-      record.isLocked = false;
-      record.failedAttempts = 0;
-      delete record.lockedUntil;
-      securityMap.delete(key);
-      unblocked = true;
+  if (typeof ipOrIdentifier !== "string") return false;
+  const trimmed = ipOrIdentifier.trim();
+  if (trimmed.length < 3) return false;
 
-      // Also remove associated target record if unblocking by IP
-      if (record.target) {
-        const targetKey = `${record.scope}_target_${record.target.toLowerCase()}`;
-        securityMap.delete(targetKey);
+  const cleanTarget = trimmed.startsWith("Account:") ? trimmed.slice("Account:".length) : trimmed;
+  const needle = cleanTarget.toLowerCase();
+  let unblocked = false;
+
+  for (const [key, record] of Array.from(securityMap.entries())) {
+      const isExactIpMatch =
+        key === `customer_ip_${trimmed}` || key === `admin_ip_${trimmed}`;
+      const isExactTargetMatch =
+        key === `customer_target_${needle}` ||
+        key === `admin_target_${needle}` ||
+        (record.target && record.target.toLowerCase() === needle);
+
+      if (isExactIpMatch || isExactTargetMatch) {
+        record.isLocked = false;
+        record.failedAttempts = 0;
+        delete record.lockedUntil;
+        securityMap.delete(key);
+        unblocked = true;
+
+        if (record.target) {
+          const targetKey = `${record.scope}_target_${record.target.toLowerCase()}`;
+          securityMap.delete(targetKey);
+        }
       }
     }
+    return unblocked;
   }
-  return unblocked;
-}

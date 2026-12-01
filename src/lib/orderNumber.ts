@@ -3,48 +3,46 @@ import prisma from "@/lib/prisma";
 
 export async function generateUniqueOrderNumber(): Promise<string> {
   const chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"; // Remove ambiguous 0/O, 1/I
-  let orderNumber = "";
-  let isUnique = false;
 
-  while (!isUnique) {
-    let randomPart = "";
-    const bytes = crypto.randomBytes(7);
-    for (let i = 0; i < 7; i++) {
-      randomPart += chars[bytes[i] % chars.length];
-    }
-    orderNumber = `#DN${randomPart}`;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      let randomPart = "";
+      const bytes = crypto.randomBytes(7);
+      for (let i = 0; i < 7; i++) {
+        randomPart += chars[bytes[i] % chars.length];
+      }
+      const orderNumber = `#DN${randomPart}`;
 
-    const existing = await prisma.order.findUnique({
-      where: { orderNumber },
-    });
-    if (!existing) {
-      isUnique = true;
+      const existing = await prisma.order.findUnique({
+        where: { orderNumber },
+        select: { id: true },
+      });
+      if (!existing) {
+        return orderNumber;
+      }
     }
+
+    throw new Error("Unable to allocate a unique order number after 20 attempts.");
   }
 
-  return orderNumber;
-}
+  export async function generateUniqueRefundNumber(): Promise<string> {
+    const chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
-export async function generateUniqueRefundNumber(): Promise<string> {
-  const chars = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-  let refundNumber = "";
-  let isUnique = false;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        let randomPart = "";
+        const bytes = crypto.randomBytes(7);
+        for (let i = 0; i < 7; i++) {
+          randomPart += chars[bytes[i] % chars.length];
+        }
+        const refundNumber = `#RF${randomPart}`;
 
-  while (!isUnique) {
-    let randomPart = "";
-    const bytes = crypto.randomBytes(7);
-    for (let i = 0; i < 7; i++) {
-      randomPart += chars[bytes[i] % chars.length];
+        const existing = await prisma.refundRequest.findUnique({
+          where: { refundNumber },
+          select: { id: true },
+        });
+        if (!existing) {
+          return refundNumber;
+        }
+      }
+
+      throw new Error("Unable to allocate a unique refund number after 20 attempts.");
     }
-    refundNumber = `#RF${randomPart}`;
-
-    const existing = await prisma.refundRequest.findUnique({
-      where: { refundNumber },
-    });
-    if (!existing) {
-      isUnique = true;
-    }
-  }
-
-  return refundNumber;
-}

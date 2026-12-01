@@ -1,16 +1,21 @@
 import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import prisma from "@/lib/prisma";
 import {
   CheckCircle,
   Clock,
   ArrowRight,
   ShieldCheck,
-  ShoppingBag,
-  Copy,
-  ExternalLink,
+  XCircle,
+  RotateCcw,
 } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Order Confirmation",
+  robots: { index: false, follow: false },
+};
 
 export default async function OrderConfirmationPage({
   params,
@@ -18,7 +23,12 @@ export default async function OrderConfirmationPage({
   params: Promise<{ orderNumber: string }>;
 }) {
   const { orderNumber } = await params;
-  const decodedNumber = decodeURIComponent(orderNumber).trim().toUpperCase();
+  let decodedNumber = "";
+  try {
+    decodedNumber = decodeURIComponent(orderNumber).trim().toUpperCase();
+  } catch {
+    notFound();
+  }
 
   const order = await prisma.order.findUnique({
     where: { orderNumber: decodedNumber },
@@ -30,6 +40,24 @@ export default async function OrderConfirmationPage({
   if (!order) {
     notFound();
   }
+
+  const statusConfig = (() => {
+    switch (order.status) {
+      case "APPROVED":
+        return { label: "Payment Approved & Processing", cls: "status-badge-approved", Icon: CheckCircle };
+      case "DONE":
+        return { label: "Fulfillment Complete", cls: "status-badge-done", Icon: CheckCircle };
+      case "REJECTED":
+        return { label: "Order Rejected", cls: "status-badge-rejected", Icon: XCircle };
+      case "REFUND_REQUESTED":
+      case "REFUND_APPROVED":
+      case "REFUNDED":
+        return { label: order.status.replace(/_/g, " "), cls: "status-badge-pending", Icon: RotateCcw };
+      default:
+        return { label: "Pending Manual Review", cls: "status-badge-pending", Icon: Clock };
+    }
+  })();
+  const StatusIcon = statusConfig.Icon;
 
   return (
     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16 space-y-10">
@@ -82,10 +110,10 @@ export default async function OrderConfirmationPage({
 
           <div>
             <span className="text-xs text-slate-400 block font-medium">Payment Review Status</span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold status-badge-pending mt-1">
-              <Clock className="w-3.5 h-3.5" />
-              <span>Pending Manual Review</span>
-            </span>
+              <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${statusConfig.cls} mt-1`}>
+                <StatusIcon className="w-3.5 h-3.5" />
+                <span>{statusConfig.label}</span>
+              </span>
           </div>
         </div>
 

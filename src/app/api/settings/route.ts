@@ -14,9 +14,14 @@ export async function GET() {
       "contact_whatsapp",
       "contact_phone",
       "working_hours",
+      "support_hours",
+      "announcement_banner",
       "announcement_banner_enabled",
       "announcement_banner_text",
       "announcement_banner_link",
+      "footer_text",
+      "hero_heading",
+      "hero_subheading",
       "currency",
       "site_url",
       "theme_color",
@@ -35,7 +40,10 @@ export async function GET() {
       }
     }
 
-    return NextResponse.json({ success: true, settings: settingsMap });
+    return NextResponse.json(
+      { success: true, settings: settingsMap },
+      { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } }
+    );
   } catch (error) {
     console.error("Failed to load public settings:", error);
     return NextResponse.json({ error: "Failed to load store settings." }, { status: 500 });

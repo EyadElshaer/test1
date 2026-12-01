@@ -25,9 +25,6 @@ function getAllowedHosts(req: NextRequest): Set<string> {
   const hostHeader = req.headers.get("host")?.trim().toLowerCase();
   if (hostHeader) allowed.add(hostHeader);
 
-  const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim().toLowerCase();
-  if (forwardedHost) allowed.add(forwardedHost);
-
   if (req.nextUrl.host) {
     allowed.add(req.nextUrl.host.toLowerCase());
   }
@@ -158,39 +155,65 @@ export function proxy(req: NextRequest) {
   const response = NextResponse.next();
 
   // Enforce zero-cache on sensitive data API endpoints & authenticated pages
-  if (
-    pathname.startsWith("/api/admin/") ||
-    pathname.startsWith("/api/user/") ||
-    pathname.startsWith("/api/auth/") ||
-    pathname.startsWith("/api/orders/") ||
-    pathname.startsWith("/api/refunds/") ||
-    pathname.startsWith("/admin") ||
-    pathname.startsWith("/account")
-  ) {
-    response.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
-    response.headers.set("Pragma", "no-cache");
-    response.headers.set("Expires", "0");
+  const isSensitiveNoStorePath =
+      pathname.startsWith("/api/admin/") ||
+      pathname === "/api/admin" ||
+      pathname.startsWith("/api/user/") ||
+      pathname === "/api/user" ||
+      pathname.startsWith("/api/auth/") ||
+      pathname === "/api/auth" ||
+      pathname.startsWith("/api/orders/") ||
+      pathname === "/api/orders" ||
+      pathname.startsWith("/api/refunds/") ||
+      pathname === "/api/refunds" ||
+      pathname.startsWith("/admin") ||
+    pathname.startsWith("/account");
+
+    if (isSensitiveNoStorePath) {
+      response.headers.set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
+      response.headers.set("Pragma", "no-cache");
+      response.headers.set("Expires", "0");
+    }
+
+    // Prevent search engines from indexing private, admin, auth, or transactional order pages
+    const isNoIndexPath =
+      pathname === "/admin" ||
+      pathname.startsWith("/admin/") ||
+      pathname === "/account" ||
+      pathname.startsWith("/account/") ||
+      pathname === "/cart" ||
+      pathname === "/checkout" ||
+      pathname === "/login" ||
+      pathname === "/register" ||
+      pathname === "/my-orders" ||
+      pathname.startsWith("/order-confirmation");
+
+    if (isNoIndexPath) {
+      response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    }
+
+    // Security headers reinforcement
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("X-Frame-Options", "SAMEORIGIN");
+    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    response.headers.set("X-Permitted-Cross-Domain-Policies", "none");
+    response.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    response.headers.set(
+      "Cross-Origin-Resource-Policy",
+      pathname.startsWith("/api/media/") ? "cross-origin" : pathname.startsWith("/api/") || isNoIndexPath ? "same-origin" : "cross-origin"
+    );
+
+    return response;
   }
 
-  // Security headers reinforcement
-  response.headers.set("X-Content-Type-Options", "nosniff");
-  response.headers.set("X-Frame-Options", "SAMEORIGIN");
-  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  response.headers.set("X-Permitted-Cross-Domain-Policies", "none");
-  response.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
-  response.headers.set("Cross-Origin-Resource-Policy", "cross-origin");
-
-  return response;
-}
-
-export const config = {
-  matcher: [
-    /*
-     * Match all request paths except:
-     * - _next/static (static build files)
-     * - _next/image (image optimization files)
-     * - favicon.ico, icon.png, apple-icon.png (public favicons)
-     */
-    "/((?!_next/static|_next/image|favicon\\.ico|icon\\.png|apple-icon\\.png).*)",
-  ],
-};
+  export const config = {
+    matcher: [
+      /*
+       * Match all request paths except:
+       * - _next/static (static build files)
+       * - _next/image (image optimization files)
+       * - favicon.ico, icon.png, apple-icon.png (public favicons)
+       */
+      "/((?!_next/static|_next/image|favicon\\.ico|icon\\.png|apple-icon\\.png).*)",
+    ],
+  };

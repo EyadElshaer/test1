@@ -223,6 +223,13 @@ function MyOrdersContent() {
         </div>
       </div>
 
+      {refundMessage && (
+        <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs sm:text-sm flex items-center gap-2.5 animate-fadeIn">
+          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+          <span>{refundMessage}</span>
+        </div>
+      )}
+
       {/* Order Details Display */}
       {activeOrder && (
         <div className="glass-card rounded-3xl p-6 sm:p-10 border border-white/10 space-y-8 animate-fadeIn">
@@ -306,91 +313,6 @@ function MyOrdersContent() {
             </div>
           </div>
 
-          {/* REFUND REQUEST DETAILS BANNER - WITH MAIN LINE AT THE TOP */}
-          {(activeOrder.status === "REFUND_REQUESTED" || (activeOrder.refundRequests && activeOrder.refundRequests.length > 0)) && (
-            <div className="relative overflow-hidden rounded-2xl border border-amber-500/40 bg-gradient-to-b from-amber-500/15 to-amber-950/20 p-5 sm:p-6 space-y-4 shadow-xl shadow-amber-950/30">
-              {/* Highlight accent main line across the top */}
-              <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-400 via-rose-500 to-amber-400" />
-
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-amber-500/20">
-                <div className="flex items-center gap-3">
-                  <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                    <RotateCcw className="w-5 h-5 animate-spin-slow" />
-                  </div>
-                  <div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider text-amber-400 block">
-                      Active Refund Request
-                    </span>
-                    <h3 className="text-base sm:text-lg font-black font-mono text-white">
-                      {activeOrder.refundRequests?.[0]?.refundNumber || "Refund Under Review"}
-                    </h3>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-300">Status:</span>
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                    {activeOrder.refundRequests?.[0]?.status === "PENDING"
-                      ? "Under Customer Support Review"
-                      : activeOrder.refundRequests?.[0]?.status || "In Review"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Grid of refund details - just like order details */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
-                <div className="p-3.5 rounded-xl bg-black/40 border border-white/5 space-y-1">
-                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Requested Amount</span>
-                  <span className="text-base font-black font-mono text-amber-300">
-                    {activeOrder.refundRequests?.[0]?.requestedAmount?.toLocaleString() || activeOrder.totalAmount?.toLocaleString()} {activeOrder.currency}
-                  </span>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-black/40 border border-white/5 space-y-1">
-                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Reason For Request</span>
-                  <span className="text-xs font-semibold text-white">
-                    {activeOrder.refundRequests?.[0]?.reason || "Defective / unredeemed key"}
-                  </span>
-                </div>
-
-                <div className="p-3.5 rounded-xl bg-black/40 border border-white/5 space-y-1">
-                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Submitted Date</span>
-                  <span className="text-xs text-slate-300">
-                    {activeOrder.refundRequests?.[0]?.createdAt
-                      ? new Date(activeOrder.refundRequests[0].createdAt).toLocaleDateString("en-US", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : "Recently submitted"}
-                  </span>
-                </div>
-              </div>
-
-              {/* Customer explanation */}
-              {activeOrder.refundRequests?.[0]?.explanation && (
-                <div className="p-3.5 rounded-xl bg-black/40 border border-white/5 space-y-1 text-xs">
-                  <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Your Explanation:</span>
-                  <p className="text-slate-200 leading-relaxed italic">
-                    &ldquo;{activeOrder.refundRequests[0].explanation}&rdquo;
-                  </p>
-                </div>
-              )}
-
-              {/* Staff Response Note */}
-              {activeOrder.refundRequests?.[0]?.adminCustomerNote && (
-                <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-1">
-                  <span className="text-[10px] text-amber-300 font-bold uppercase tracking-wider block">Staff Response Note:</span>
-                  <p className="text-white font-medium">
-                    {activeOrder.refundRequests[0].adminCustomerNote}
-                  </p>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Customer Facing Note from Staff (Key delivery or notes!) */}
           {activeOrder.adminCustomerNote && (
             <div className="p-5 rounded-2xl bg-cyan-950/40 border border-cyan-400/40 space-y-3 shadow-lg shadow-cyan-950/50">
@@ -435,9 +357,14 @@ function MyOrdersContent() {
                     <span className="absolute -left-[31px] top-1 w-3 h-3 rounded-full bg-cyan-400 ring-4 ring-[#030712]" />
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold text-white uppercase">{step.toStatus}</span>
-                      <span className="text-[10px] text-slate-500 font-mono">
-                        {new Date(step.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                      </span>
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {new Date(step.createdAt).toLocaleString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
                     </div>
                     {step.notes && (
                       <p className="text-xs text-slate-400">{step.notes}</p>
@@ -497,312 +424,325 @@ function MyOrdersContent() {
 
           {/* Refund Status or Request Refund Trigger */}
           <div className="pt-6 border-t border-white/10">
-            {activeOrder.refundRequests && activeOrder.refundRequests.length > 0 ? (
-              <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-slate-900/95 to-slate-950/95 border border-amber-500/30 text-xs space-y-5 w-full shadow-xl">
-                {/* Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
-                  <div className="flex items-center gap-3">
-                    <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
-                      <RotateCcw className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] uppercase tracking-wider text-amber-400 font-bold block">
-                        Refund Request Case
-                      </span>
-                      <h4 className="font-mono font-bold text-base text-white">
-                        {activeOrder.refundRequests[0].refundNumber}
-                      </h4>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-bold ${
-                        activeOrder.refundRequests[0].status === "APPROVED"
-                          ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                          : activeOrder.refundRequests[0].status === "DECLINED"
-                          ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
-                          : "bg-amber-500/20 text-amber-300 border border-amber-500/30 animate-pulse"
-                      }`}
-                    >
-                      {activeOrder.refundRequests[0].status === "PENDING"
-                        ? "Under Staff Review"
-                        : activeOrder.refundRequests[0].status === "APPROVED"
-                        ? "Approved & Refunded"
-                        : "Declined"}
-                    </span>
-                    <span className="text-slate-400 text-[11px] font-mono">
-                      {new Date(activeOrder.refundRequests[0].createdAt).toLocaleDateString()}
-                    </span>
-                  </div>
-                </div>
+                {activeOrder.refundRequests && activeOrder.refundRequests.length > 0 ? (() => {
+                  const rf = activeOrder.refundRequests[0];
+                  const isApprovedOrDone = rf.status === "APPROVED" || rf.status === "DONE";
+                  const isDeclined = rf.status === "REJECTED" || rf.status === "DECLINED";
+                  const isPending = !isApprovedOrDone && !isDeclined;
 
-                {/* Multi-Step Visual Progress Bar */}
-                <div className="py-2 px-2 sm:px-6">
-                  <div className="relative flex items-center justify-between">
-                    <div className="absolute left-6 right-6 top-1/2 -translate-y-1/2 h-1 bg-white/10 -z-0" />
-                    <div
-                      className={`absolute left-6 top-1/2 -translate-y-1/2 h-1 -z-0 transition-all duration-500 ${
-                        activeOrder.refundRequests[0].status === "APPROVED"
-                          ? "right-6 bg-emerald-500"
-                          : activeOrder.refundRequests[0].status === "DECLINED"
-                          ? "right-6 bg-rose-500"
-                          : "w-1/2 bg-amber-500"
-                      }`}
-                    />
+                          return (
+                          <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-slate-900/95 to-slate-950/95 border border-amber-500/30 text-xs space-y-5 w-full shadow-xl">
+                            {/* Header */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
+                              <div className="flex items-center gap-3">
+                                <div className="p-2.5 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                                  <RotateCcw className="w-5 h-5" />
+                                </div>
+                                <div>
+                                  <span className="text-[10px] uppercase tracking-wider text-amber-400 font-bold block">
+                                    Refund Request Case
+                                  </span>
+                                  <h4 className="font-mono font-bold text-base text-white">
+                                    {rf.refundNumber}
+                                  </h4>
+                                </div>
+                              </div>
+                                      < div className="flex items-center gap-2">
+                                  <span
+                                    className={`px-3 py-1 rounded-full text-xs font-bold ${isApprovedOrDone
+                                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                        : isDeclined
+                                          ? "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                                          : "bg-amber-500/20 text-amber-300 border border-amber-500/30"
+                                      }`}
+                                  >
+                                {isPending
+                                  ? "Under Staff Review"
+                                  : rf.status === "DONE"
+                                    ? "Refund Completed"
+                                    : isApprovedOrDone
+                                      ? "Approved"
+                                      : "Declined"}
+                              </span>
+                              <span className="text-slate-400 text-[11px] font-mono">
+                                {new Date(rf.createdAt).toLocaleDateString()}
+                              </span>
+                            </div>
+                          </div>
 
-                    {/* Step 1 */}
-                    <div className="flex flex-col items-center gap-2 z-10 bg-[#0a0f24] px-2">
-                      <div className="w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center text-xs font-bold shadow-lg shadow-emerald-500/30">
-                        <Check className="w-4 h-4" />
+                            {/* Multi-Step Visual Progress Bar */}
+                            <div className="py-2 px-2 sm:px-6">
+                              <div className="relative flex items-center justify-between">
+                                <div className="absolute left-6 right-6 top-1/2 -translate-y-1/2 h-1 bg-white/10 -z-0" />
+                                <div
+                        className={`absolute left-6 top-1/2 -translate-y-1/2 h-1 -z-0 transition-all duration-500 ${isApprovedOrDone
+                                      ? "right-6 bg-emerald-500"
+                                      : isDeclined
+                                        ? "right-6 bg-rose-500"
+                                        : "w-1/2 bg-amber-500"
+                                    }`}
+                      />
+
+                      {/* Step 1 */}
+                                  <div className="flex flex-col items-center gap-2 z-10 bg-[#0a0f24] px-2">
+                                    <div className="w-8 h-8 rounded-full bg-emerald-500 text-white flex items-center justify-center text-xs font-bold shadow-lg shadow-emerald-500/30">
+                                      <Check className="w-4 h-4" />
+                                    </div>
+                                    <span className="text-[11px] font-bold text-slate-300 text-center">Submitted</span>
+                                  </div>
+
+                                  {/* Step 2 */}
+                                  <div className="flex flex-col items-center gap-2 z-10 bg-[#0a0f24] px-2">
+                                    <div
+                                      className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${!isPending
+                                          ? "bg-emerald-500 text-white shadow-lg shadow-emerald-500/30"
+                                          : "bg-amber-500 text-slate-950 font-black shadow-lg shadow-amber-500/40"
+                                        }`}
+                                    >
+                                      {!isPending ? <Check className="w-4 h-4" /> : <Clock className="w-4 h-4" />}
+                                    </div>
+                                    <span className="text-[11px] font-bold text-slate-300 text-center">Staff Review</span>
+                                  </div>
+
+                                  {/* Step 3 */}
+                                  <div className="flex flex-col items-center gap-2 z-10 bg-[#0a0f24] px-2">
+                                    <div
+                                      className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${isApprovedOrDone
+                                          ? "bg-emerald-500 text-white shadow-lg shadow-emerald-500/40"
+                                          : isDeclined
+                                            ? "bg-rose-500 text-white shadow-lg shadow-rose-500/40"
+                                            : "bg-slate-800 text-slate-500 border border-white/20"
+                                        }`}
+                                    >
+                                      {isApprovedOrDone ? (
+                                        <Check className="w-4 h-4" />
+                                      ) : isDeclined ? (
+                                        <XCircle className="w-4 h-4" />
+                                      ) : (
+                                        "3"
+                                      )}
+                                    </div>
+                                    <span className="text-[11px] font-bold text-slate-300 text-center">
+                                      {rf.status === "DONE"
+                                        ? "Refunded"
+                                        : isApprovedOrDone
+                                          ? "Approved"
+                                          : isDeclined
+                                            ? "Declined"
+                                            : "Resolution"}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                                {/* Details Grid */}
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">
+                                    <span className="text-[10px] text-slate-400 block uppercase font-medium">Requested Refund Amount</span>
+                                    <span className="text-sm font-bold text-cyan-300 font-mono">
+                                      {rf.requestedAmount.toLocaleString()} {activeOrder.currency}
+                                    </span>
+                                  </div>
+                                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">
+                                    <span className="text-[10px] text-slate-400 block uppercase font-medium">Claim Reason</span>
+                                    <span className="text-xs font-semibold text-white">
+                                      {rf.reason}
+                                    </span>
+                                  </div>
+                                </div>
+
+                              {rf.explanation && (
+                                <div className="p-3.5 rounded-xl bg-black/40 border border-white/5">
+                                  <span className="text-[10px] text-slate-400 block mb-1">Your Explanation:</span>
+                                  <p className="text-xs text-slate-300 italic">{rf.explanation}</p>
+                                </div>
+                              )}
+
+                                    {rf.adminCustomerNote && (
+                    <div className="p-4 rounded-xl bg-blue-500/10 border border-blue-500/30 space-y-1">
+                      <div className="flex items-center gap-1.5 text-cyan-300 font-bold text-xs">
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Official Staff Decision &amp; Instructions:</span>
                       </div>
-                      <span className="text-[11px] font-bold text-slate-300 text-center">Submitted</span>
+                      <p className="text-xs text-white leading-relaxed">
+                        {rf.adminCustomerNote}
+                      </p>
                     </div>
+                  )}
+                            </div>
+                            );
+            })() : !["REJECTED", "REFUND_REQUESTED", "REFUND_APPROVED", "REFUNDED"].includes(activeOrder.status) ? (
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                              <div>
+                                <span className="text-xs text-slate-400 block">Issue with your order?</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowRefundModal(true)}
+                                  className="mt-1 text-xs text-rose-400 hover:text-rose-300 underline font-semibold flex items-center gap-1"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>Request a Refund for this Order</span>
+                                </button>
+                              </div>
 
-                    {/* Step 2 */}
-                    <div className="flex flex-col items-center gap-2 z-10 bg-[#0a0f24] px-2">
-                      <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
-                          activeOrder.refundRequests[0].status !== "PENDING"
-                            ? "bg-emerald-500 text-white shadow-lg shadow-emerald-500/30"
-                            : "bg-amber-500 text-slate-950 font-black shadow-lg shadow-amber-500/40 animate-bounce"
-                        }`}
-                      >
-                        {activeOrder.refundRequests[0].status !== "PENDING" ? (
-                          <Check className="w-4 h-4" />
-                        ) : (
-                          <Clock className="w-4 h-4" />
-                        )}
-                      </div>
-                      <span className="text-[11px] font-bold text-slate-300 text-center">Staff Review</span>
-                    </div>
-
-                    {/* Step 3 */}
-                    <div className="flex flex-col items-center gap-2 z-10 bg-[#0a0f24] px-2">
-                      <div
-                        className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
-                          activeOrder.refundRequests[0].status === "APPROVED"
-                            ? "bg-emerald-500 text-white shadow-lg shadow-emerald-500/40"
-                            : activeOrder.refundRequests[0].status === "DECLINED"
-                            ? "bg-rose-500 text-white shadow-lg shadow-rose-500/40"
-                            : "bg-slate-800 text-slate-500 border border-white/20"
-                        }`}
-                      >
-                        {activeOrder.refundRequests[0].status === "APPROVED" ? (
-                          <Check className="w-4 h-4" />
-                        ) : activeOrder.refundRequests[0].status === "DECLINED" ? (
-                          <XCircle className="w-4 h-4" />
-                        ) : (
-                          "3"
-                        )}
-                      </div>
-                      <span className="text-[11px] font-bold text-slate-300 text-center">
-                        {activeOrder.refundRequests[0].status === "APPROVED"
-                          ? "Approved"
-                          : activeOrder.refundRequests[0].status === "DECLINED"
-                          ? "Declined"
-                          : "Resolution"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Details Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">
-                    <span className="text-[10px] text-slate-400 block uppercase font-medium">Requested Refund Amount</span>
-                    <span className="text-sm font-bold text-cyan-300 font-mono">
-                      {activeOrder.refundRequests[0].requestedAmount.toLocaleString()} {activeOrder.currency}
-                    </span>
-                  </div>
-                  <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/5">
-                    <span className="text-[10px] text-slate-400 block uppercase font-medium">Claim Reason</span>
-                    <span className="text-xs font-semibold text-white">
-                      {activeOrder.refundRequests[0].reason}
-                    </span>
-                  </div>
-                </div>
-
-                {activeOrder.refundRequests[0].explanation && (
-                  <div className="p-3.5 rounded-xl bg-black/40 border border-white/5">
-                    <span className="text-[10px] text-slate-400 block mb-1">Your Explanation:</span>
-                    <p className="text-xs text-slate-300 italic">{activeOrder.refundRequests[0].explanation}</p>
-                  </div>
-                )}
-
-                {activeOrder.refundRequests[0].adminCustomerNote && (
-                  <div className="p-4 rounded-xl bg-blue-500/10 border border-blue-500/30 space-y-1">
-                    <div className="flex items-center gap-1.5 text-cyan-300 font-bold text-xs">
-                      <ShieldCheck className="w-4 h-4" />
-                      <span>Official Staff Decision & Instructions:</span>
-                    </div>
-                    <p className="text-xs text-white leading-relaxed">
-                      {activeOrder.refundRequests[0].adminCustomerNote}
-                    </p>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <span className="text-xs text-slate-400 block">Issue with your order?</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowRefundModal(true)}
-                    className="mt-1 text-xs text-rose-400 hover:text-rose-300 underline font-semibold flex items-center gap-1"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Request a Refund for this Order</span>
-                  </button>
-                </div>
-
-                <Link
-                  href="/faq"
-                  className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
-                >
-                  <Info className="w-3.5 h-3.5" />
-                  <span>Questions about delivery & statuses?</span>
-                </Link>
-              </div>
-            )}
-          </div>
-        </div>
+                              <Link
+                                href="/faq"
+                                className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
+                              >
+                                <Info className="w-3.5 h-3.5" />
+                                <span>Questions about delivery &amp; statuses?</span>
+                              </Link>
+                            </div>
+            ) : null}
+                          </div>
+                        </div>
       )}
 
-      {/* Refund Request Modal */}
-      {showRefundModal && activeOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="bg-[#0b1026] border border-white/15 rounded-3xl p-6 sm:p-8 max-w-lg w-full space-y-6 shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <h3 className="font-bold text-lg text-white flex items-center gap-2">
-                <RotateCcw className="w-5 h-5 text-rose-400" />
-                <span>Submit Refund Request</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowRefundModal(false)}
-                className="p-1 text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
+                        {/* Refund Request Modal */}
+                        {showRefundModal && activeOrder && (
+                              <div
+                                role="dialog"
+                                aria-modal="true"
+                                aria-label="Submit Refund Request"
+                                onClick={() => setShowRefundModal(false)}
+                                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+                              >
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="bg-[#0b1026] border border-white/15 rounded-3xl p-6 sm:p-8 max-w-lg w-full space-y-6 shadow-2xl"
+                                >
+                                  <div className="flex items-center justify-between pb-3 border-b border-white/10">
+                                    <h3 className="font-bold text-lg text-white flex items-center gap-2">
+                                      <RotateCcw className="w-5 h-5 text-rose-400" />
+                                      <span>Submit Refund Request</span>
+                                    </h3>
+                                    <button
+                                      type="button"
+                                      aria-label="Close refund request modal"
+                                      onClick={() => setShowRefundModal(false)}
+                                      className="p-1 text-slate-400 hover:text-white"
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
 
-            <form onSubmit={handleRefundSubmit} className="space-y-4">
-              <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1">
-                  Reason for Refund
-                </label>
-                <select
-                  value={refundReason}
-                  onChange={(e) => setRefundReason(e.target.value)}
-                  className="w-full glass-input px-3.5 py-2.5 rounded-xl text-xs"
-                >
-                  <option value="Defective or unredeemed key" className="bg-slate-900">
-                    Defective or unredeemed key
-                  </option>
-                  <option value="Accidental duplicate order" className="bg-slate-900">
-                    Accidental duplicate order
-                  </option>
-                  <option value="Incorrect platform selected" className="bg-slate-900">
-                    Incorrect platform selected
-                  </option>
-                  <option value="Order cancellation before fulfillment" className="bg-slate-900">
-                    Order cancellation before fulfillment
-                  </option>
-                  <option value="Other" className="bg-slate-900">
-                    Other Reason
-                  </option>
-                </select>
-              </div>
+                                  <form onSubmit={handleRefundSubmit} className="space-y-4">
+                                    <div>
+                                      <label className="text-xs font-semibold text-slate-300 block mb-1">
+                                        Reason for Refund
+                                      </label>
+                                      <select
+                                        value={refundReason}
+                                        onChange={(e) => setRefundReason(e.target.value)}
+                                        className="w-full glass-input px-3.5 py-2.5 rounded-xl text-xs"
+                                      >
+                                        <option value="Defective or unredeemed key" className="bg-slate-900">
+                                          Defective or unredeemed key
+                                        </option>
+                                        <option value="Accidental duplicate order" className="bg-slate-900">
+                                          Accidental duplicate order
+                                        </option>
+                                        <option value="Incorrect platform selected" className="bg-slate-900">
+                                          Incorrect platform selected
+                                        </option>
+                                        <option value="Order cancellation before fulfillment" className="bg-slate-900">
+                                          Order cancellation before fulfillment
+                                        </option>
+                                        <option value="Other" className="bg-slate-900">
+                                          Other Reason
+                                        </option>
+                                      </select>
+                                    </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1">
-                  Detailed Explanation <span className="text-rose-400">*</span>
-                </label>
-                <textarea
-                  required
-                  rows={3}
-                  placeholder="Explain why you are requesting a refund..."
-                  value={refundExplanation}
-                  onChange={(e) => setRefundExplanation(e.target.value)}
-                  className="w-full glass-input px-3.5 py-2 rounded-xl text-xs"
-                />
-              </div>
+                                    <div>
+                                      <label className="text-xs font-semibold text-slate-300 block mb-1">
+                                        Detailed Explanation <span className="text-rose-400">*</span>
+                                      </label>
+                                      <textarea
+                                        required
+                                        rows={3}
+                                        placeholder="Explain why you are requesting a refund..."
+                                        value={refundExplanation}
+                                        onChange={(e) => setRefundExplanation(e.target.value)}
+                                        className="w-full glass-input px-3.5 py-2 rounded-xl text-xs"
+                                      />
+                                    </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-300 block mb-1">
-                  Requested Refund Amount ({activeOrder.currency})
-                </label>
-                <input
-                  type="number"
-                  placeholder={String(activeOrder.totalAmount)}
-                  value={refundAmount}
-                  onChange={(e) => setRefundAmount(e.target.value ? Number(e.target.value) : "")}
-                  className="w-full glass-input px-3.5 py-2 rounded-xl text-xs font-mono"
-                />
-                <span className="text-[11px] text-slate-500">
-                  Default is full order amount ({activeOrder.totalAmount} {activeOrder.currency}).
-                </span>
-              </div>
+                                    <div>
+                                      <label className="text-xs font-semibold text-slate-300 block mb-1">
+                                        Requested Refund Amount ({activeOrder.currency})
+                                      </label>
+                                      <input
+                                        type="number"
+                                        placeholder={String(activeOrder.totalAmount)}
+                                        value={refundAmount}
+                                        onChange={(e) => setRefundAmount(e.target.value ? Number(e.target.value) : "")}
+                                        className="w-full glass-input px-3.5 py-2 rounded-xl text-xs font-mono"
+                                      />
+                                      <span className="text-[11px] text-slate-500">
+                                        Default is full order amount ({activeOrder.totalAmount} {activeOrder.currency}).
+                                      </span>
+                                    </div>
 
-              {!user && (
-                <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
-                    Order Email or Phone Number <span className="text-rose-400">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter the email or phone used for this order"
-                    value={refundContact}
-                    onChange={(e) => setRefundContact(e.target.value)}
-                    className="w-full glass-input px-3.5 py-2 rounded-xl text-xs"
-                  />
-                  <span className="text-[11px] text-slate-500">
-                    Required for security verification to confirm order ownership.
-                  </span>
-                </div>
-              )}
+                                    {!user && (
+                                      <div>
+                                        <label className="text-xs font-semibold text-slate-300 block mb-1">
+                                          Order Email or Phone Number <span className="text-rose-400">*</span>
+                                        </label>
+                                        <input
+                                          type="text"
+                                          required
+                                          placeholder="Enter the email or phone used for this order"
+                                          value={refundContact}
+                                          onChange={(e) => setRefundContact(e.target.value)}
+                                          className="w-full glass-input px-3.5 py-2 rounded-xl text-xs"
+                                        />
+                                        <span className="text-[11px] text-slate-500">
+                                          Required for security verification to confirm order ownership.
+                                        </span>
+                                      </div>
+                                    )}
 
-              {refundError && (
-                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs">
-                  {refundError}
-                </div>
-              )}
+                                    {refundError && (
+                                      <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs">
+                                        {refundError}
+                                      </div>
+                                    )}
 
-              <div className="flex gap-3 pt-2">
-                <button
-                  type="submit"
-                  disabled={refundSubmitting || !refundExplanation.trim()}
-                  className="flex-1 py-3 rounded-xl font-bold text-xs text-white btn-danger disabled:opacity-50"
-                >
-                  {refundSubmitting ? "Submitting..." : "Submit Refund Request"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowRefundModal(false)}
-                  className="px-5 py-3 rounded-xl text-xs font-semibold btn-secondary"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+                                    <div className="flex gap-3 pt-2">
+                                      <button
+                                        type="submit"
+                                        disabled={refundSubmitting || !refundExplanation.trim()}
+                                        className="flex-1 py-3 rounded-xl font-bold text-xs text-white btn-danger disabled:opacity-50"
+                                      >
+                                        {refundSubmitting ? "Submitting..." : "Submit Refund Request"}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setShowRefundModal(false)}
+                                        className="px-5 py-3 rounded-xl text-xs font-semibold btn-secondary"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </div>
+                                  </form>
+                                </div>
+                              </div>
       )}
-    </div>
-  );
+                            </div>
+                            );
 }
 
-export default function MyOrdersPage() {
+                            export default function MyOrdersPage() {
   return (
-    <Suspense
-      fallback={
-        <div className="max-w-4xl mx-auto px-4 py-20 text-center text-slate-400">
-          Loading order tracking...
-        </div>
-      }
-    >
-      <MyOrdersContent />
-    </Suspense>
-  );
+                            <Suspense
+                              fallback={
+                                <div className="max-w-4xl mx-auto px-4 py-20 text-center text-slate-400">
+                                  Loading order tracking...
+                                </div>
+                              }
+                            >
+                              <MyOrdersContent />
+                            </Suspense>
+                            );
 }

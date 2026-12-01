@@ -18,12 +18,18 @@ export async function PUT(
     }
     const { category, question, answer, displayOrder, isPublished } = await req.json();
 
+    const cleanQuestion = typeof question === "string" ? sanitizeString(question, 500) : "";
+    const cleanAnswer = typeof answer === "string" ? sanitizeText(answer, 5000) : "";
+    if (!cleanQuestion || !cleanAnswer) {
+      return NextResponse.json({ error: "Question and answer are required." }, { status: 400 });
+    }
+
     const updated = await prisma.faqItem.update({
       where: { id },
       data: {
         category: category ? sanitizeString(category, 100) : "General",
-        question: sanitizeString(question, 500),
-        answer: sanitizeText(answer, 5000),
+        question: cleanQuestion,
+        answer: cleanAnswer,
         displayOrder: parseInt(displayOrder) || 0,
         isPublished: Boolean(isPublished),
       },
@@ -32,7 +38,10 @@ export async function PUT(
     await logAdminAudit(admin.id, "FAQ_UPDATED", `FAQ updated: ${updated.question}`);
 
     return NextResponse.json({ success: true, faq: updated });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "P2025") {
+      return NextResponse.json({ error: "FAQ item not found." }, { status: 404 });
+    }
     console.error("Failed to update FAQ:", error);
     return NextResponse.json({ error: "Failed to update FAQ." }, { status: 500 });
   }

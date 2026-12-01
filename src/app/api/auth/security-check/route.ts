@@ -7,7 +7,7 @@ export async function GET(req: Request) {
   try {
     const ip = getClientIp(req);
     const { searchParams } = new URL(req.url);
-    const scope = (searchParams.get("scope") as "customer" | "admin") || "customer";
+    const scope = searchParams.get("scope") === "admin" ? "admin" : "customer";
 
     const security = checkLoginSecurity(ip, undefined, scope);
 

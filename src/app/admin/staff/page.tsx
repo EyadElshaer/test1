@@ -45,6 +45,7 @@ const AVAILABLE_PERMISSIONS = [
   { key: "payment-methods", label: "Payment Accounts", description: "Manage bank, wallet, and payment instructions", icon: CreditCard },
   { key: "promo-codes", label: "Promo Codes", description: "Create coupons and discounts", icon: Tag },
   { key: "faq", label: "FAQ Management", description: "Edit help center and customer Q&As", icon: HelpCircle },
+  { key: "security", label: "Security Center", description: "Monitor active lockouts and audit security events", icon: ShieldAlert },
   { key: "settings", label: "Store Settings", description: "Telegram alerts and global store configurations", icon: Settings },
   { key: "staff", label: "Staff & Permissions", description: "Manage administrator accounts and roles", icon: ShieldCheck },
 ];
@@ -287,11 +288,10 @@ export default function AdminStaffPage() {
                             {staff.username}
                           </h3>
                           <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                              isSuper
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${isSuper
                                 ? "bg-purple-500/20 text-purple-300 border border-purple-500/30"
                                 : "bg-cyan-500/15 text-cyan-300 border border-cyan-500/25"
-                            }`}
+                              }`}
                           >
                             {isSuper ? "SUPER ADMIN" : "STAFF"}
                           </span>
@@ -441,7 +441,7 @@ export default function AdminStaffPage() {
                     required={!editingStaffId}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={editingStaffId ? "Enter new password if resetting..." : "At least 6 characters"}
+                    placeholder={editingStaffId ? "Enter new password if resetting..." : "At least 8 characters"}
                     className="w-full glass-input pl-9 pr-10 py-2.5 rounded-xl text-xs font-mono"
                   />
                   <button
@@ -463,11 +463,10 @@ export default function AdminStaffPage() {
                   <button
                     type="button"
                     onClick={() => setRole("ADMIN")}
-                    className={`p-3 rounded-2xl border text-left transition-all ${
-                      role === "ADMIN"
+                    className={`p-3 rounded-2xl border text-left transition-all ${role === "ADMIN"
                         ? "bg-blue-600/20 border-cyan-400 text-white"
                         : "glass-card text-slate-400 hover:text-white"
-                    }`}
+                      }`}
                   >
                     <div className="font-bold text-xs">Standard Staff (Granular)</div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
@@ -477,11 +476,10 @@ export default function AdminStaffPage() {
                   <button
                     type="button"
                     onClick={() => setRole("SUPER_ADMIN")}
-                    className={`p-3 rounded-2xl border text-left transition-all ${
-                      role === "SUPER_ADMIN"
+                    className={`p-3 rounded-2xl border text-left transition-all ${role === "SUPER_ADMIN"
                         ? "bg-purple-600/20 border-purple-400 text-white"
                         : "glass-card text-slate-400 hover:text-white"
-                    }`}
+                      }`}
                   >
                     <div className="font-bold text-xs text-purple-300">Super Administrator</div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
@@ -533,18 +531,16 @@ export default function AdminStaffPage() {
                           key={perm.key}
                           type="button"
                           onClick={() => handleTogglePermission(perm.key)}
-                          className={`p-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-all ${
-                            isChecked
+                          className={`p-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-all ${isChecked
                               ? "bg-cyan-500/15 border-cyan-400/50 text-white shadow-md shadow-cyan-500/10"
                               : "glass-card border-white/5 text-slate-400 hover:text-slate-200"
-                          }`}
+                            }`}
                         >
                           <div
-                            className={`w-4 h-4 rounded-md mt-0.5 flex items-center justify-center shrink-0 border ${
-                              isChecked
+                            className={`w-4 h-4 rounded-md mt-0.5 flex items-center justify-center shrink-0 border ${isChecked
                                 ? "bg-cyan-500 border-cyan-400 text-slate-950 font-black"
                                 : "border-white/20 bg-black/40"
-                            }`}
+                              }`}
                           >
                             {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
                           </div>

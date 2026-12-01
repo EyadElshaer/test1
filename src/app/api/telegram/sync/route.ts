@@ -52,26 +52,37 @@ export async function POST(req: Request) {
     const action = body.action || "set_webhook";
 
     if (action === "set_webhook") {
-      const rawUrl = (body.webhookUrl || `${config.siteUrl}/api/telegram/webhook`).trim();
+      const expectedBase = config.siteUrl || process.env.NEXT_PUBLIC_SITE_URL || "https://premikeys.com";
+      const rawUrl = (body.webhookUrl || `${expectedBase}/api/telegram/webhook`).trim();
       const safeUrl = sanitizeSafeUrl(rawUrl, { allowedProtocols: ["https:"] });
-      if (!safeUrl || !safeUrl.endsWith("/api/telegram/webhook")) {
-        return NextResponse.json(
-          { error: "Webhook URL must be a valid https:// URL ending with /api/telegram/webhook" },
-          { status: 400 }
-        );
+        let matchesExpectedHost = false;
+        if (safeUrl) {
+          try {
+            const parsedSafe = new URL(safeUrl);
+            const parsedExpected = new URL(expectedBase);
+            matchesExpectedHost = parsedSafe.host === parsedExpected.host;
+          } catch {
+            matchesExpectedHost = false;
+          }
+        }
+        if (!safeUrl || !safeUrl.endsWith("/api/telegram/webhook") || !matchesExpectedHost) {
+          return NextResponse.json(
+            { error: "Webhook URL must match the store HTTPS host and end with /api/telegram/webhook" },
+            { status: 400 }
+          );
+        }
+        const res = await setTelegramWebhook(config.botToken, safeUrl);
+        return NextResponse.json(res);
       }
-      const res = await setTelegramWebhook(config.botToken, safeUrl);
-      return NextResponse.json(res);
-    }
 
-    if (action === "poll_now") {
-      const pollRes = await pollTelegramUpdates();
-      return NextResponse.json({ success: true, ...pollRes });
-    }
+      if (action === "poll_now") {
+        const pollRes = await pollTelegramUpdates();
+        return NextResponse.json({ success: true, ...pollRes });
+      }
 
-    return NextResponse.json({ error: "Unknown action" }, { status: 400 });
-  } catch (err: any) {
-    console.error("Telegram sync POST error:", err);
-    return NextResponse.json({ error: "Failed to execute Telegram sync action." }, { status: 500 });
+      return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+    } catch (err: any) {
+      console.error("Telegram sync POST error:", err);
+      return NextResponse.json({ error: "Failed to execute Telegram sync action." }, { status: 500 });
+    }
   }
-}

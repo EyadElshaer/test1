@@ -154,12 +154,12 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ## 🔐 Administrator Access
 
-Initial administrative credentials are automatically generated upon database seed and stored in `INITIAL_ADMIN_SETUP.json`:
+Initial administrative credentials are generated locally upon seeding (saved to `INITIAL_ADMIN_SETUP.json`, which is gitignored):
 
 - **Admin Login URL**: [http://localhost:3000/admin](http://localhost:3000/admin)
-- **Username**: `admin`
-- **Initial Password**: `PK-5B56C1E8009D!`
-- **Enforced Security**: Upon first login, the admin is required to set a new secure password.
+- **Username**: See generated `INITIAL_ADMIN_SETUP.json` (default: `admin`)
+- **Initial Password**: Randomly generated or configured via `ADMIN_INITIAL_PASSWORD` during seed
+- **Enforced Security**: Upon first login, the admin is required to set a new strong password (8+ chars).
 
 ---
 

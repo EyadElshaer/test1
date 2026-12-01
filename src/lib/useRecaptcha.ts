@@ -30,7 +30,7 @@ export function useRecaptcha() {
             setSiteKey(data.siteKey);
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   }, [siteKey]);
 
@@ -43,7 +43,7 @@ export function useRecaptcha() {
 
     if (existingScript) {
       if (window.grecaptcha) {
-        setIsLoaded(true);
+        queueMicrotask(() => setIsLoaded(true));
       }
       return;
     }

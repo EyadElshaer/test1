@@ -62,7 +62,10 @@ export async function POST(req: Request) {
     await logAdminAudit(admin.id, "CATEGORY_CREATED", `Category created: ${category.name}`);
 
     return NextResponse.json({ success: true, category });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "P2002") {
+      return NextResponse.json({ error: "A category with this name or slug already exists." }, { status: 409 });
+    }
     console.error("Failed to create category:", error);
     return NextResponse.json({ error: "Failed to create category." }, { status: 500 });
   }

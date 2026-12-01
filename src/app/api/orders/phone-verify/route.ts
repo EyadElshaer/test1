@@ -10,18 +10,45 @@ interface VerificationStore {
   expiresAt: number;
   attempts: number;
 }
+const MAX_OTP_ENTRIES = 5_000;
 const otpStore = new Map<string, VerificationStore>();
+
+function pruneOtpStore(now: number) {
+  for (const [k, v] of otpStore.entries()) {
+    if (v.expiresAt <= now) {
+      otpStore.delete(k);
+    }
+  }
+  if (otpStore.size >= MAX_OTP_ENTRIES) {
+    let evicted = 0;
+    for (const k of otpStore.keys()) {
+      otpStore.delete(k);
+      evicted++;
+      if (evicted >= 100) break;
+    }
+  }
+}
 
 export async function POST(req: Request) {
   try {
     const ip = getClientIp(req);
-    const { action, phone, countryDialCode, code } = await req.json();
+    pruneOtpStore(Date.now());
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
+    const { action, phone, countryDialCode, code } = body as {
+      action?: unknown;
+      phone?: unknown;
+      countryDialCode?: unknown;
+      code?: unknown;
+    };
 
     if (!phone || typeof phone !== "string") {
       return NextResponse.json({ error: "Phone number is required." }, { status: 400 });
     }
 
-    const dial = countryDialCode || "+20";
+    const dial = typeof countryDialCode === "string" && countryDialCode ? countryDialCode : "+20";
     const normalizedPhone = normalizePhoneNumber(dial, phone);
 
     if (action === "REQUEST_OTP") {
@@ -76,6 +103,13 @@ export async function POST(req: Request) {
     }
 
     if (action === "VERIFY_OTP") {
+      const verifyLimit = checkRateLimit(`otp_verify_${ip}`, 10, 10 * 60 * 1000);
+      if (!verifyLimit.allowed) {
+        return NextResponse.json(
+          { error: `Too many verification attempts. Please wait ${verifyLimit.retryAfterSec} seconds.` },
+          { status: 429 }
+        );
+      }
       if (!code || typeof code !== "string") {
         return NextResponse.json({ error: "Please enter the 6-digit verification code." }, { status: 400 });
       }

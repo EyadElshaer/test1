@@ -52,6 +52,8 @@ export default function AdminProductsPage() {
   const [stockQuantity, setStockQuantity] = useState(999);
   const [isFeatured, setIsFeatured] = useState(false);
   const [isPublished, setIsPublished] = useState(true);
+  const [isArchived, setIsArchived] = useState(false);
+  const [displayOrder, setDisplayOrder] = useState(0);
   const [images, setImages] = useState<string[]>([]);
   const [newImageUrl, setNewImageUrl] = useState("");
 
@@ -159,6 +161,8 @@ export default function AdminProductsPage() {
     setStockQuantity(999);
     setIsFeatured(false);
     setIsPublished(true);
+    setIsArchived(false);
+    setDisplayOrder(0);
     setImages([]);
     setConfigurations([]);
     setHasConfigurations(false);
@@ -186,6 +190,8 @@ export default function AdminProductsPage() {
     setStockQuantity(p.stockQuantity);
     setIsFeatured(p.isFeatured);
     setIsPublished(p.isPublished);
+    setIsArchived(Boolean(p.isArchived));
+    setDisplayOrder(typeof p.displayOrder === "number" ? p.displayOrder : 0);
     setImages(p.images?.map((img: any) => img.url) || []);
 
     const pConfigs = p.configurations && p.configurations.length > 0
@@ -360,9 +366,14 @@ export default function AdminProductsPage() {
       compatibility,
       deliveryInstructions: deliveryInstructions.trim(),
       availability,
-      stockQuantity: Number(stockQuantity) || 999,
+      stockQuantity:
+        Number.isFinite(Number(stockQuantity)) && Number(stockQuantity) >= 0
+          ? Math.floor(Number(stockQuantity))
+          : 999,
       isFeatured,
       isPublished,
+      isArchived,
+      displayOrder,
       images,
       configurations: hasConfigurations ? configurations : [],
     };
@@ -559,11 +570,10 @@ export default function AdminProductsPage() {
                     {/* Stock */}
                     <td className="py-3 px-4">
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          prod.availability === "IN_STOCK"
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${prod.availability === "IN_STOCK"
                             ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
                             : "bg-red-500/10 text-red-400 border border-red-500/30"
-                        }`}
+                          }`}
                       >
                         {prod.availability} ({prod.stockQuantity})
                       </span>
@@ -572,11 +582,10 @@ export default function AdminProductsPage() {
                     {/* Published */}
                     <td className="py-3 px-4">
                       <span
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          prod.isPublished
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${prod.isPublished
                             ? "bg-blue-500/10 text-cyan-300 border border-blue-500/30"
                             : "bg-slate-800 text-slate-400"
-                        }`}
+                          }`}
                       >
                         {prod.isPublished ? "Live" : "Draft"}
                       </span>

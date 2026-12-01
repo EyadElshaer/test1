@@ -6,9 +6,12 @@ on:
   pull_request:
     branches: ["main", "master"]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   security-audit:
@@ -39,7 +42,13 @@ jobs:
         run: npm audit --audit-level=moderate
 
       - name: Validate Prisma Database Schema
+        env:
+          DATABASE_URL: "postgresql://ci:ci@localhost:5432/premikeys_ci?schema=public"
+          DIRECT_URL: "postgresql://ci:ci@localhost:5432/premikeys_ci?schema=public"
         run: npx prisma validate
+
+      - name: Run TypeScript Typecheck
+        run: npx tsc --noEmit
 
       - name: Run ESLint Static Analysis
         run: npm run lint

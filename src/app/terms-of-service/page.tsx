@@ -2,8 +2,9 @@ import Link from "next/link";
 import { FileText, ArrowLeft, CheckCircle2, AlertTriangle, Scale } from "lucide-react";
 
 export const metadata = {
-  title: "Terms of Service | PremiKeys",
+  title: "Terms of Service",
   description: "Terms and conditions for purchasing digital products on PremiKeys.",
+  alternates: { canonical: "/terms-of-service" },
 };
 
 export default function TermsOfServicePage() {

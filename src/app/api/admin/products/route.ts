@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { requireAdmin, logAdminAudit } from "@/lib/auth";
 import { extractConfigurations } from "@/lib/configurations";
-import { sanitizeString, sanitizeText } from "@/lib/sanitizer";
+import { sanitizeString, sanitizeText, sanitizeSafeUrl } from "@/lib/sanitizer";
+import { getClientIp } from "@/lib/security";
 
 export async function GET(req: Request) {
   try {
@@ -30,9 +31,9 @@ export async function GET(req: Request) {
 
     if (search) {
       where.OR = [
-        { title: { contains: search } },
-        { slug: { contains: search } },
-        { platform: { contains: search } },
+        { title: { contains: search, mode: "insensitive" } },
+        { slug: { contains: search, mode: "insensitive" } },
+        { platform: { contains: search, mode: "insensitive" } },
       ];
     }
 
@@ -123,6 +124,50 @@ export async function POST(req: Request) {
       counter++;
     }
 
+    const ALLOWED_AVAILABILITY = new Set(["IN_STOCK", "OUT_OF_STOCK", "PRE_ORDER", "ON_REQUEST"]);
+    const safeAvailability =
+      typeof availability === "string" && ALLOWED_AVAILABILITY.has(availability)
+        ? availability
+        : "IN_STOCK";
+
+    const parsedStock =
+      stockQuantity === undefined || stockQuantity === null || stockQuantity === ""
+        ? 999
+        : parseInt(String(stockQuantity), 10);
+    const safeStock = Number.isFinite(parsedStock) && parsedStock >= 0 ? parsedStock : 999;
+
+    const sanitizedImages: Array<{ url: string; altText: string }> = [];
+    if (Array.isArray(images)) {
+      for (const img of images) {
+        const rawUrl = typeof img === "string" ? img : img?.url;
+        const safeUrl = sanitizeSafeUrl(rawUrl, { allowRelative: true });
+        if (safeUrl) {
+          sanitizedImages.push({
+            url: safeUrl,
+            altText: typeof img === "object" && img?.altText ? sanitizeString(String(img.altText), 200) : sanitizeString(title, 200),
+          });
+        }
+      }
+    }
+
+    const sanitizedConfigs = Array.isArray(configurations)
+      ? configurations
+        .filter((c: any) => c && typeof c === "object" && typeof c.name === "string" && c.name.trim())
+        .map((c: any, idx: number) => {
+          const cfgOrig = Number(c.originalPrice);
+          const cfgSale = c.salePrice !== undefined && c.salePrice !== "" ? Number(c.salePrice) : cfgOrig;
+          const cfgStock = c.stockQuantity !== undefined && c.stockQuantity !== "" ? parseInt(String(c.stockQuantity), 10) : undefined;
+          return {
+            ...c,
+            id: typeof c.id === "string" && c.id.trim() ? c.id.trim() : `cfg-${idx + 1}`,
+            name: sanitizeString(c.name, 120),
+            originalPrice: Number.isFinite(cfgOrig) && cfgOrig >= 0 ? cfgOrig : orig,
+            salePrice: Number.isFinite(cfgSale) && cfgSale >= 0 ? cfgSale : orig,
+            ...(Number.isFinite(cfgStock as number) && (cfgStock as number) >= 0 ? { stockQuantity: cfgStock } : {}),
+          };
+        })
+      : [];
+
     const newProduct = await prisma.$transaction(async (tx: any) => {
       const product = await tx.product.create({
         data: {
@@ -140,60 +185,68 @@ export async function POST(req: Request) {
           deliveryInstructions: deliveryInstructions
             ? sanitizeText(deliveryInstructions, 5000)
             : null,
-          availability: availability || "IN_STOCK",
-          stockQuantity: Math.max(0, parseInt(stockQuantity) || 999),
+          availability: safeAvailability,
+          stockQuantity: safeStock,
           isFeatured: Boolean(isFeatured),
           isPublished: isPublished !== undefined ? Boolean(isPublished) : true,
           isArchived: false,
         },
       });
 
-      if (Array.isArray(images) && images.length > 0) {
-        for (let idx = 0; idx < images.length; idx++) {
-          const img = images[idx];
-          await tx.productImage.create({
-            data: {
-              productId: product.id,
-              url: typeof img === "string" ? img : img.url,
-              altText: img.altText || product.title,
-              isPrimary: idx === 0,
-              displayOrder: idx,
-            },
-          });
-        }
-      }
-
-      if (Array.isArray(attributes) && attributes.length > 0) {
-        for (const attr of attributes) {
-          if (attr.attributeKey && attr.value && attr.attributeKey !== "configurations") {
-            await tx.productAttributeValue.create({
-              data: {
-                productId: product.id,
-                attributeKey: attr.attributeKey,
-                value: attr.value,
-              },
-            });
+          if (sanitizedImages.length > 0) {
+            for (let idx = 0; idx < sanitizedImages.length; idx++) {
+              const img = sanitizedImages[idx];
+              await tx.productImage.create({
+                data: {
+                  productId: product.id,
+                  url: img.url,
+                  altText: img.altText || product.title,
+                  isPrimary: idx === 0,
+                  displayOrder: idx,
+                },
+              });
+            }
           }
-        }
-      }
 
-      if (Array.isArray(configurations) && configurations.length > 0) {
-        await tx.productAttributeValue.create({
-          data: {
-            productId: product.id,
-            attributeKey: "configurations",
-            value: JSON.stringify(configurations),
-          },
-        });
-      }
+          if (Array.isArray(attributes) && attributes.length > 0) {
+            for (const attr of attributes) {
+              if (attr.attributeKey && attr.value && attr.attributeKey !== "configurations") {
+                await tx.productAttributeValue.create({
+                  data: {
+                    productId: product.id,
+                    attributeKey: attr.attributeKey,
+                    value: attr.value,
+                  },
+                });
+              }
+            }
+          }
 
-      return product;
-    });
+            if (sanitizedConfigs.length > 0) {
+              await tx.productAttributeValue.create({
+                data: {
+                  productId: product.id,
+                  attributeKey: "configurations",
+                  value: JSON.stringify(sanitizedConfigs),
+                },
+              });
+            }
 
-    await logAdminAudit(admin.id, "PRODUCT_CREATED", `Product created: ${newProduct.title} (${newProduct.id})`);
+            return product;
+          });
+
+    await logAdminAudit(
+      admin.id,
+      "PRODUCT_CREATED",
+      `Product created: ${newProduct.title} (${newProduct.id})`,
+      getClientIp(req)
+    );
 
     return NextResponse.json({ success: true, product: newProduct });
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === "P2002") {
+      return NextResponse.json({ error: "A product with this slug already exists." }, { status: 409 });
+    }
     console.error("Failed to create product:", error);
     return NextResponse.json({ error: "Failed to create product." }, { status: 500 });
   }

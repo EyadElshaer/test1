@@ -8,6 +8,8 @@ import {
   logAdminAudit,
 } from "@/lib/auth";
 import { isValidId, sanitizeString } from "@/lib/sanitizer";
+import { getClientIp } from "@/lib/security";
+import { isEmail } from "@/lib/userAuth";
 
 const VALID_PERMISSIONS = new Set([
   "orders",
@@ -39,7 +41,16 @@ export async function PATCH(
       return NextResponse.json({ error: "Invalid staff ID." }, { status: 400 });
     }
 
-    const { password, role, permissions, email } = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
+    const { password, role, permissions, email } = body as {
+      password?: unknown;
+      role?: unknown;
+      permissions?: unknown;
+      email?: unknown;
+    };
 
     const targetAdmin = await prisma.admin.findUnique({
       where: { id },
@@ -73,7 +84,12 @@ export async function PATCH(
       }
     }
 
-    const updateData: any = {};
+    const updateData: {
+      passwordHash?: string;
+      role?: string;
+      permissions?: string;
+      email?: string;
+    } = {};
     let passwordChanged = false;
     if (password !== undefined && password !== "") {
       if (typeof password !== "string" || password.length < 8 || password.length > 128) {
@@ -94,166 +110,192 @@ export async function PATCH(
           { status: 403 }
         );
       }
-      // Prevent demoting the last SUPER_ADMIN
-      if (targetAdmin.role === "SUPER_ADMIN" && role === "ADMIN") {
-        const superAdminCount = await prisma.admin.count({
-          where: { role: "SUPER_ADMIN" },
-        });
-        if (superAdminCount <= 1) {
-          return NextResponse.json(
-            { error: "Cannot demote the last remaining SUPER_ADMIN account." },
-            { status: 400 }
-          );
-        }
-      }
       updateData.role = role;
     }
 
-    if (permissions !== undefined) {
-      const rawPermList =
-        typeof permissions === "string"
-          ? permissions.split(",")
-          : Array.isArray(permissions)
-          ? permissions
-          : [];
-      const normalizedPerms = rawPermList
-        .map((p: unknown) => (typeof p === "string" ? p.trim().toLowerCase() : ""))
-        .filter((p: string) => VALID_PERMISSIONS.has(p));
+      const effectiveRole = updateData.role || targetAdmin.role;
 
-      if (!isSuperAdmin) {
-        for (const perm of normalizedPerms) {
-          if (!hasAdminPermission(currentAdmin, perm)) {
+      if (effectiveRole === "SUPER_ADMIN") {
+        updateData.permissions = "*";
+      } else if (permissions !== undefined && permissions !== null) {
+        const rawPermList =
+          typeof permissions === "string"
+            ? permissions.split(",")
+            : Array.isArray(permissions)
+              ? permissions
+              : [];
+        const normalizedPerms = rawPermList
+          .map((p: unknown) => (typeof p === "string" ? p.trim().toLowerCase() : ""))
+          .filter((p: string) => VALID_PERMISSIONS.has(p));
+
+        if (!isSuperAdmin) {
+          for (const perm of normalizedPerms) {
+            if (!hasAdminPermission(currentAdmin, perm)) {
+              return NextResponse.json(
+                {
+                  error: `Forbidden: You cannot grant the "${perm}" permission because your account does not possess it.`,
+                },
+                { status: 403 }
+              );
+            }
+          }
+        }
+        updateData.permissions = normalizedPerms.join(",");
+      } else if (targetAdmin.role === "SUPER_ADMIN" && updateData.role === "ADMIN") {
+        // Demoting SUPER_ADMIN -> ADMIN without explicit permissions must strip the wildcard "*"
+        updateData.permissions = "";
+      }
+
+        if (email !== undefined && email !== null && String(email).trim() !== "") {
+          if (typeof email !== "string") {
+            return NextResponse.json({ error: "Invalid email format." }, { status: 400 });
+          }
+          const cleanEmail = sanitizeString(email, 120).toLowerCase();
+          if (!isEmail(cleanEmail)) {
+            return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
+          }
+          const dupEmail = await prisma.admin.findFirst({
+            where: { email: cleanEmail, NOT: { id } },
+          });
+          if (dupEmail) {
             return NextResponse.json(
-              {
-                error: `Forbidden: You cannot grant the "${perm}" permission because your account does not possess it.`,
+              { error: "This email address is already used by another staff account." },
+              { status: 409 }
+            );
+          }
+          updateData.email = cleanEmail;
+        }
+
+          const updated = await prisma.$transaction(async (tx) => {
+            if (targetAdmin.role === "SUPER_ADMIN" && updateData.role === "ADMIN") {
+              const superAdminCount = await tx.admin.count({
+                where: { role: "SUPER_ADMIN" },
+              });
+              if (superAdminCount <= 1) {
+                throw new Error("BUSINESS_ERROR:Cannot demote the last remaining SUPER_ADMIN account.");
+              }
+            }
+
+            return tx.admin.update({
+              where: { id },
+              data: updateData,
+              select: {
+                id: true,
+                username: true,
+                email: true,
+                role: true,
+                permissions: true,
+                updatedAt: true,
               },
+            });
+          });
+
+          if(passwordChanged) {
+            await invalidateAllAdminSessions(id, currentAdmin.id === id);
+          }
+
+    await logAdminAudit(
+            currentAdmin.id,
+            "STAFF_UPDATED",
+              `Admin "${updated.username}" updated by ${currentAdmin.username}.`,
+            getClientIp(req)
+          );
+
+          return NextResponse.json({ success: true, admin: updated });
+        } catch (error: unknown) {
+          const msg = (error as { message?: string })?.message || "";
+          if (msg.startsWith("BUSINESS_ERROR:")) {
+            return NextResponse.json({ error: msg.replace("BUSINESS_ERROR:", "") }, { status: 400 });
+          }
+          if ((error as { code?: string })?.code === "P2002") {
+            return NextResponse.json({ error: "Email address is already in use." }, { status: 409 });
+          }
+          console.error("Failed to update staff:", error);
+          return NextResponse.json({ error: "Failed to update staff." }, { status: 500 });
+        }
+      }
+
+      export async function DELETE(
+        req: Request,
+        { params }: { params: Promise<{ id: string }> }
+      ) {
+        try {
+          const auth = await requireAdmin("staff");
+          if (!auth.authorized) return auth.response;
+          const currentAdmin = auth.admin;
+          const isSuperAdmin = currentAdmin.role === "SUPER_ADMIN";
+
+          const { id } = await params;
+          if (!isValidId(id)) {
+            return NextResponse.json({ error: "Invalid staff ID." }, { status: 400 });
+          }
+
+          if (currentAdmin.id === id) {
+            return NextResponse.json({ error: "Cannot delete your own active admin account." }, { status: 400 });
+          }
+
+          const targetAdmin = await prisma.admin.findUnique({
+            where: { id },
+          });
+
+          if (!targetAdmin) {
+            return NextResponse.json({ error: "Admin account not found." }, { status: 404 });
+          }
+
+          // Protection: Non-superadmins cannot delete a SUPER_ADMIN
+          if (targetAdmin.role === "SUPER_ADMIN" && !isSuperAdmin) {
+            return NextResponse.json(
+              { error: "Forbidden: Only a SUPER_ADMIN can delete another SUPER_ADMIN account." },
               { status: 403 }
             );
           }
-        }
-      }
-      updateData.permissions = normalizedPerms.join(",");
-    }
 
-    if (email !== undefined) {
-      updateData.email =
-        email && typeof email === "string" ? sanitizeString(email, 120).toLowerCase() : null;
-    }
+          if (!isSuperAdmin && targetAdmin.permissions) {
+            const targetPerms = targetAdmin.permissions
+              .split(",")
+              .map((p) => p.trim().toLowerCase())
+              .filter(Boolean);
+            for (const tp of targetPerms) {
+              if (!hasAdminPermission(currentAdmin, tp)) {
+                return NextResponse.json(
+                  { error: "Forbidden: You cannot delete an admin with permissions you do not possess." },
+                  { status: 403 }
+                );
+              }
+            }
+          }
 
-    const updated = await prisma.admin.update({
-      where: { id },
-      data: updateData,
-      select: {
-        id: true,
-        username: true,
-        email: true,
-        role: true,
-        permissions: true,
-        updatedAt: true,
-      },
-    });
+              await prisma.$transaction(async (tx) => {
+                if (targetAdmin.role === "SUPER_ADMIN") {
+                  const superAdminCount = await tx.admin.count({
+                    where: { role: "SUPER_ADMIN" },
+                  });
+                  if (superAdminCount <= 1) {
+                    throw new Error("BUSINESS_ERROR:Cannot delete the last remaining SUPER_ADMIN account.");
+                  }
+                }
 
-    if (passwordChanged) {
-      await invalidateAllAdminSessions(id, currentAdmin.id === id);
-    }
+                await tx.adminSession.deleteMany({ where: { adminId: id } });
+                await tx.admin.delete({ where: { id } });
+              });
 
-    await logAdminAudit(
-      currentAdmin.id,
-      "STAFF_UPDATED",
-      `Admin "${updated.username}" updated by ${currentAdmin.username}.`
-    );
+              await logAdminAudit(
+                currentAdmin.id,
+                "STAFF_DELETED",
+                  `Admin account "${targetAdmin.username}" was deleted by ${currentAdmin.username}.`,
+                getClientIp(req)
+              );
 
-    return NextResponse.json({ success: true, admin: updated });
-  } catch (error) {
-    console.error("Failed to update staff:", error);
-    return NextResponse.json({ error: "Failed to update staff." }, { status: 500 });
-  }
-}
-
-export async function DELETE(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const auth = await requireAdmin("staff");
-    if (!auth.authorized) return auth.response;
-    const currentAdmin = auth.admin;
-    const isSuperAdmin = currentAdmin.role === "SUPER_ADMIN";
-
-    const { id } = await params;
-    if (!isValidId(id)) {
-      return NextResponse.json({ error: "Invalid staff ID." }, { status: 400 });
-    }
-
-    if (currentAdmin.id === id) {
-      return NextResponse.json({ error: "Cannot delete your own active admin account." }, { status: 400 });
-    }
-
-    const targetAdmin = await prisma.admin.findUnique({
-      where: { id },
-    });
-
-    if (!targetAdmin) {
-      return NextResponse.json({ error: "Admin account not found." }, { status: 404 });
-    }
-
-    // Protection: Non-superadmins cannot delete a SUPER_ADMIN
-    if (targetAdmin.role === "SUPER_ADMIN" && !isSuperAdmin) {
-      return NextResponse.json(
-        { error: "Forbidden: Only a SUPER_ADMIN can delete another SUPER_ADMIN account." },
-        { status: 403 }
-      );
-    }
-
-    if (!isSuperAdmin && targetAdmin.permissions) {
-      const targetPerms = targetAdmin.permissions
-        .split(",")
-        .map((p) => p.trim().toLowerCase())
-        .filter(Boolean);
-      for (const tp of targetPerms) {
-        if (!hasAdminPermission(currentAdmin, tp)) {
-          return NextResponse.json(
-            { error: "Forbidden: You cannot delete an admin with permissions you do not possess." },
-            { status: 403 }
-          );
-        }
-      }
-    }
-
-    // Guard: Prevent deleting the last SUPER_ADMIN in the system
-    if (targetAdmin.role === "SUPER_ADMIN") {
-      const superAdminCount = await prisma.admin.count({
-        where: { role: "SUPER_ADMIN" },
-      });
-      if (superAdminCount <= 1) {
-        return NextResponse.json(
-          { error: "Cannot delete the last remaining SUPER_ADMIN account." },
-          { status: 400 }
-        );
-      }
-    }
-
-    // Delete sessions then admin
-    await prisma.adminSession.deleteMany({
-      where: { adminId: id },
-    });
-
-    await prisma.admin.delete({
-      where: { id },
-    });
-
-    await logAdminAudit(
-      currentAdmin.id,
-      "STAFF_DELETED",
-      `Admin account "${targetAdmin.username}" was deleted by ${currentAdmin.username}.`
-    );
-
-    return NextResponse.json({
-      success: true,
-      message: `Admin account "${targetAdmin.username}" deleted successfully.`,
-    });
-  } catch (error) {
-    console.error("Failed to delete staff:", error);
-    return NextResponse.json({ error: "Failed to delete staff account." }, { status: 500 });
-  }
-}
+              return NextResponse.json({
+                success: true,
+                message: `Admin account "${targetAdmin.username}" deleted successfully.`,
+              });
+            } catch (error: unknown) {
+              const msg = (error as { message?: string })?.message || "";
+              if (msg.startsWith("BUSINESS_ERROR:")) {
+                return NextResponse.json({ error: msg.replace("BUSINESS_ERROR:", "") }, { status: 400 });
+              }
+              console.error("Failed to delete staff:", error);
+              return NextResponse.json({ error: "Failed to delete staff account." }, { status: 500 });
+            }
+          }

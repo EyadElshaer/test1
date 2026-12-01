@@ -34,17 +34,26 @@ export async function GET(
       include: {
         images: { orderBy: { displayOrder: "asc" }, take: 1 },
         category: { select: { id: true, name: true, slug: true } },
+        attributeValues: true,
       },
     });
 
-    return NextResponse.json({
-      success: true,
-      product: {
-        ...product,
-        configurations: extractConfigurations(product),
-      },
-      relatedProducts,
-    });
+        const mappedRelated = relatedProducts.map((rp: any) => ({
+          ...rp,
+          configurations: extractConfigurations(rp),
+        }));
+
+        return NextResponse.json(
+          {
+            success: true,
+            product: {
+              ...product,
+              configurations: extractConfigurations(product),
+            },
+            relatedProducts: mappedRelated,
+          },
+    { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=120" } }
+    );
   } catch (error) {
     console.error("Product detail error:", error);
     return NextResponse.json({ error: "Failed to load product details." }, { status: 500 });

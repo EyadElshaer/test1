@@ -2,8 +2,9 @@ import Link from "next/link";
 import { RotateCcw, ArrowLeft, CheckCircle2, Clock, AlertCircle, HelpCircle } from "lucide-react";
 
 export const metadata = {
-  title: "Refund & Return Policy | PremiKeys",
+  title: "Refund & Return Policy",
   description: "Official Refund and Return Policy for PremiKeys digital store.",
+  alternates: { canonical: "/refund-policy" },
 };
 
 export default function RefundPolicyPage() {

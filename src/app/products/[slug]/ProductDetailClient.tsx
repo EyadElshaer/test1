@@ -18,13 +18,15 @@ import {
   Check,
   Maximize2,
   X,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { useCart } from "@/context/CartContext";
 import { extractConfigurations, ProductConfiguration } from "@/lib/configurations";
 
 export default function ProductDetailClient({ product }: { product: any }) {
   const router = useRouter();
-  const { addItem, setIsCartOpen } = useCart();
+  const { addItem } = useCart();
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState<"overview" | "activation" | "specs">("overview");
@@ -60,10 +62,35 @@ export default function ProductDetailClient({ product }: { product: any }) {
   const isConfigOutOfStock =
     activeConfig?.isAvailable === false ||
     (activeConfig?.stockQuantity !== undefined && activeConfig.stockQuantity <= 0);
-  const isOutOfStock = isConfigOutOfStock || product.availability === "OUT_OF_STOCK";
+  const isProductOutOfStock =
+    product.availability === "OUT_OF_STOCK" ||
+    (typeof product.stockQuantity === "number" && product.stockQuantity === 0);
+  const isOutOfStock = isConfigOutOfStock || isProductOutOfStock;
+
+  const rawMaxStock =
+    activeConfig?.stockQuantity !== undefined && activeConfig.stockQuantity >= 0
+      ? activeConfig.stockQuantity
+      : typeof product.stockQuantity === "number" && product.stockQuantity >= 0
+        ? product.stockQuantity
+        : 50;
+  const maxQuantity = Math.max(1, Math.min(50, rawMaxStock));
 
   const images = product.images.length > 0 ? product.images : [{ url: "/images/premikeys-logo.png", altText: product.title }];
   const currentImage = images[activeImageIndex] || images[0];
+
+  useEffect(() => {
+    if (!isZoomOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsZoomOpen(false);
+      else if (e.key === "ArrowLeft" && images.length > 1) {
+        setActiveImageIndex((prev) => (prev - 1 + images.length) % images.length);
+      } else if (e.key === "ArrowRight" && images.length > 1) {
+        setActiveImageIndex((prev) => (prev + 1) % images.length);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isZoomOpen, images.length]);
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const img = e.currentTarget;
@@ -96,7 +123,8 @@ export default function ProductDetailClient({ product }: { product: any }) {
         configurationId: activeConfig?.id,
         configurationName: activeConfig ? activeConfig.name : undefined,
       },
-      quantity
+      quantity,
+      true
     );
 
     setJustAdded(true);
@@ -119,7 +147,8 @@ export default function ProductDetailClient({ product }: { product: any }) {
         configurationId: activeConfig?.id,
         configurationName: activeConfig ? activeConfig.name : undefined,
       },
-      quantity
+      quantity,
+      false
     );
     router.push("/checkout");
   };
@@ -163,11 +192,11 @@ export default function ProductDetailClient({ product }: { product: any }) {
 
             {/* Floating Badges */}
             <div className="absolute top-4 left-4 flex flex-wrap gap-2 z-10 pointer-events-none">
-              {product.discountPercent > 0 && (
-                <span className="badge-discount text-xs px-3 py-1 rounded-lg uppercase font-black shadow-lg">
-                  SAVE {product.discountPercent}%
-                </span>
-              )}
+                { activeDiscountPercent > 0 && (
+                  <span className="badge-discount text-xs px-3 py-1 rounded-lg uppercase font-black shadow-lg">
+                    SAVE {activeDiscountPercent}%
+                  </span>
+                )}
               {product.platform && (
                 <span className="badge-platform text-xs px-2.5 py-1 rounded-lg font-bold backdrop-blur-md">
                   {product.platform}
@@ -179,6 +208,7 @@ export default function ProductDetailClient({ product }: { product: any }) {
             <button
               type="button"
               onClick={() => setIsZoomOpen(true)}
+              aria-label="View Full Resolution Image"
               className="absolute top-4 right-4 p-2.5 rounded-xl bg-black/60 hover:bg-black/80 text-white hover:text-cyan-400 border border-white/20 backdrop-blur-md transition-all z-10 shadow-lg cursor-pointer"
               title="View Full Resolution Image"
             >
@@ -193,11 +223,10 @@ export default function ProductDetailClient({ product }: { product: any }) {
                 <button
                   key={img.id || idx}
                   onClick={() => handleSelectImage(idx)}
-                  className={`relative w-20 h-20 rounded-xl overflow-hidden shrink-0 border-2 transition-all duration-200 active:scale-95 bg-[#070b19] flex items-center justify-center p-1 ${
-                    activeImageIndex === idx
+                  className={`relative w-20 h-20 rounded-xl overflow-hidden shrink-0 border-2 transition-all duration-200 active:scale-95 bg-[#070b19] flex items-center justify-center p-1 ${activeImageIndex === idx
                       ? "border-cyan-400 shadow-[0_0_15px_rgba(0,240,255,0.4)]"
                       : "border-white/10 opacity-70 hover:opacity-100"
-                  }`}
+                    }`}
                   title={img.altText || `View image ${idx + 1}`}
                 >
                   <Image
@@ -209,7 +238,7 @@ export default function ProductDetailClient({ product }: { product: any }) {
                   />
                   <Image
                     src={img.url}
-                    alt={img.altText || "Thumbnail"}
+                    alt={img.altText || `${product.title} preview ${idx + 1}`}
                     fill
                     sizes="80px"
                     className="object-contain p-1"
@@ -299,12 +328,18 @@ export default function ProductDetailClient({ product }: { product: any }) {
                     <button
                       key={cfg.id || idx}
                       type="button"
-                      onClick={() => setSelectedConfigIdx(idx)}
-                      className={`p-3 rounded-xl border text-left transition-all duration-200 cursor-pointer flex flex-col justify-between ${
-                        isSelected
+                      onClick={() => {
+                        setSelectedConfigIdx(idx);
+                        const cfgMax =
+                          cfg.stockQuantity !== undefined && cfg.stockQuantity >= 0
+                            ? Math.max(1, Math.min(50, cfg.stockQuantity))
+                            : 50;
+                        setQuantity((q) => Math.min(q, cfgMax));
+                      }}
+                      className={`p-3 rounded-xl border text-left transition-all duration-200 cursor-pointer flex flex-col justify-between ${isSelected
                           ? "bg-cyan-500/15 border-cyan-400 shadow-[0_0_20px_rgba(0,240,255,0.2)] scale-[1.01]"
                           : "bg-white/[0.02] border-white/10 hover:border-white/20 hover:bg-white/[0.05]"
-                      }`}
+                        }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-xs sm:text-sm text-white">{cfg.name}</span>
@@ -379,8 +414,9 @@ export default function ProductDetailClient({ product }: { product: any }) {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setQuantity(quantity + 1)}
-                    className="p-2 text-slate-400 hover:text-white transition-colors active:scale-95"
+                    onClick={() => setQuantity(Math.min(maxQuantity, quantity + 1))}
+                    disabled={quantity >= maxQuantity}
+                    className="p-2 text-slate-400 hover:text-white transition-colors active:scale-95 disabled:opacity-40"
                     aria-label="Increase quantity"
                   >
                     <Plus className="w-4 h-4" />
@@ -395,11 +431,10 @@ export default function ProductDetailClient({ product }: { product: any }) {
                 type="button"
                 onClick={handleAddToCart}
                 disabled={isOutOfStock}
-                className={`w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl font-bold text-sm transition-all duration-200 disabled:opacity-40 ${
-                  justAdded
+                className={`w-full flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl font-bold text-sm transition-all duration-200 disabled:opacity-40 ${justAdded
                     ? "bg-emerald-500 text-white shadow-lg shadow-emerald-500/30 border border-emerald-400"
                     : "btn-secondary"
-                }`}
+                  }`}
               >
                 {justAdded ? (
                   <>
@@ -432,34 +467,44 @@ export default function ProductDetailClient({ product }: { product: any }) {
 
           {/* Content Tabs (Overview, Activation, Specs) */}
           <div className="space-y-4 pt-4">
-            <div className="flex border-b border-white/10 text-xs font-bold gap-2">
-              <button
-                onClick={() => setActiveTab("overview")}
-                className={`pb-3 px-4 transition-colors relative ${
-                  activeTab === "overview"
-                    ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
-                    : "text-slate-400 hover:text-white"
-                }`}
+              <div role="tablist" aria-label="Product details tabs" className="flex border-b border-white/10 text-xs font-bold gap-2 overflow-x-auto scrollbar-none">
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-overview"
+                  aria-selected={activeTab === "overview"}
+                  aria-controls="panel-overview"
+                  onClick={() => setActiveTab("overview")}
+                        ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
+                        : "text-slate-400 hover:text-white"
+                      }`}
               >
                 Overview & Details
               </button>
               <button
+                type="button"
+                role="tab"
+                id="tab-activation"
+                aria-selected={activeTab === "activation"}
+                aria-controls="panel-activation"
                 onClick={() => setActiveTab("activation")}
-                className={`pb-3 px-4 transition-colors relative ${
-                  activeTab === "activation"
-                    ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                Activation Guide
-              </button>
-              <button
-                onClick={() => setActiveTab("specs")}
-                className={`pb-3 px-4 transition-colors relative ${
-                  activeTab === "specs"
-                    ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
-                    : "text-slate-400 hover:text-white"
-                }`}
+                className = {`pb-3 px-4 transition-colors relative whitespace-nowrap ${activeTab === "activation"
+                      ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
+                      : "text-slate-400 hover:text-white"
+                    }`}
+                >
+                  Activation Guide
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="tab-specs"
+                  aria-selected={activeTab === "specs"}
+                  aria-controls="panel-specs"
+                  onClick={() => setActiveTab("specs")}
+                        ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
+                        : "text-slate-400 hover:text-white"
+                      }`}
               >
                 Specifications
               </button>
@@ -467,13 +512,13 @@ export default function ProductDetailClient({ product }: { product: any }) {
 
             <div className="text-xs text-slate-300 leading-relaxed space-y-3 pt-2">
               {activeTab === "overview" && (
-                <div className="prose prose-invert text-xs max-w-none whitespace-pre-line leading-relaxed">
+                <div id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" className="prose prose-invert text-xs max-w-none whitespace-pre-line leading-relaxed">
                   {product.description}
                 </div>
               )}
 
               {activeTab === "activation" && (
-                <div className="space-y-3">
+                <div id="panel-activation" role="tabpanel" aria-labelledby="tab-activation" className="space-y-3">
                   <div className="p-4 rounded-xl bg-blue-500/10 border border-blue-500/20 text-cyan-200">
                     <h4 className="font-bold text-sm text-white mb-1">Official Activation Steps</h4>
                     <p className="text-xs text-slate-300 whitespace-pre-line leading-relaxed">
@@ -485,7 +530,7 @@ export default function ProductDetailClient({ product }: { product: any }) {
               )}
 
               {activeTab === "specs" && (
-                <div className="space-y-2">
+                <div id="panel-specs" role="tabpanel" aria-labelledby="tab-specs" className="space-y-2">
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     <div className="p-2.5 rounded-lg bg-slate-900 border border-white/5">
                       <span className="text-slate-400 block text-[10px]">Publisher / Platform</span>
@@ -514,96 +559,121 @@ export default function ProductDetailClient({ product }: { product: any }) {
       {/* Sticky Mobile Buy Bar for effortless thumb shopping on phones (appears only after scrolling past main buy card) */}
       <div
         className={`fixed bottom-0 left-0 right-0 z-40 bg-[#070d1e]/98 backdrop-blur-2xl border-t border-cyan-500/20 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom,1rem))] sm:hidden transition-all duration-300 ease-out shadow-[0_-10px_30px_rgba(0,0,0,0.8)] ${
-          showStickyBar
-            ? "translate-y-0 opacity-100 pointer-events-auto"
-            : "translate-y-full opacity-0 pointer-events-none"
-        }`}
+                  showStickyBar
+                    ? "translate-y-0 opacity-100 pointer-events-auto"
+                    : "translate-y-full opacity-0 pointer-events-none"
+                }`}
       >
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-slate-300 line-clamp-1 font-semibold">{product.title}</span>
-              {activeConfig && (
-                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 truncate max-w-[80px]">
-                  {activeConfig.name}
-                </span>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-300 line-clamp-1 font-semibold">{product.title}</span>
+                      {activeConfig && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 truncate max-w-[80px]">
+                          {activeConfig.name}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-baseline gap-1.5 mt-0.5">
+                      <span className="text-base font-black text-cyan-300 font-mono">
+                        {activeSalePrice.toLocaleString()} <span className="text-[10px] text-cyan-400 font-sans font-semibold">EGP</span>
+                      </span>
+                      {activeDiscountPercent > 0 && (
+                        <span className="text-[10px] text-slate-500 line-through">
+                          {activeOriginalPrice.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleAddToCart}
+                      disabled={isOutOfStock}
+                      className={`p-3 rounded-xl font-bold text-xs transition-all duration-200 active:scale-95 ${justAdded
+                          ? "bg-emerald-500 text-white border border-emerald-400"
+                          : "bg-white/5 border border-white/10 hover:border-cyan-400/50 text-slate-200 hover:text-white"
+                        }`}
+                      aria-label="Add to cart"
+                    >
+                      {justAdded ? <Check className="w-4 h-4 stroke-[3]" /> : <ShoppingCart className="w-4 h-4 text-cyan-400" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleBuyNow}
+                      disabled={isOutOfStock}
+                      className="px-5 py-3 rounded-xl font-bold text-xs btn-primary flex items-center gap-1.5 active:scale-95 shadow-lg shadow-blue-500/30"
+                    >
+                      <Zap className="w-3.5 h-3.5 fill-current" />
+                      <span>Buy Now</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Full-Screen Image Lightbox Modal */}
+              {isZoomOpen && (
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Product Image Preview"
+                  className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 bg-black/90 backdrop-blur-md animate-fadeIn"
+                  onClick={() => setIsZoomOpen(false)}
+                >
+                  <div
+                    className="relative max-w-5xl max-h-[90vh] w-full flex flex-col items-center justify-center"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setIsZoomOpen(false)}
+                      aria-label="Close Preview"
+                      className="absolute -top-12 right-0 sm:top-2 sm:right-2 p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 transition-all z-20 cursor-pointer"
+                      title="Close Preview"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+
+                    {images.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setActiveImageIndex((prev) => (prev - 1 + images.length) % images.length)}
+                          aria-label="Previous image"
+                          className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/60 hover:bg-black/80 text-white border border-white/20 transition-all z-20 cursor-pointer"
+                        >
+                          <ChevronLeft className="w-5 h-5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveImageIndex((prev) => (prev + 1) % images.length)}
+                          aria-label="Next image"
+                          className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 p-2.5 rounded-full bg-black/60 hover:bg-black/80 text-white border border-white/20 transition-all z-20 cursor-pointer"
+                        >
+                          <ChevronRight className="w-5 h-5" />
+                        </button>
+                      </>
+                    )}
+
+                    <div className="relative w-full h-[75vh] flex items-center justify-center p-2">
+                      <img
+                        src={currentImage.url}
+                        alt={currentImage.altText || product.title}
+                        className="max-w-full max-h-[75vh] object-contain rounded-2xl shadow-2xl select-none"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between w-full max-w-md px-4 mt-2 text-xs text-slate-300">
+                      <span className="font-semibold truncate mr-2">{product.title}</span>
+                      <span className="text-cyan-400 font-mono shrink-0">
+                        {activeImageIndex + 1} / {images.length}
+                      </span>
+                    </div>
+                  </div>
+                </div>
               )}
-            </div>
-            <div className="flex items-baseline gap-1.5 mt-0.5">
-              <span className="text-base font-black text-cyan-300 font-mono">
-                {activeSalePrice.toLocaleString()} <span className="text-[10px] text-cyan-400 font-sans font-semibold">EGP</span>
-              </span>
-              {activeDiscountPercent > 0 && (
-                <span className="text-[10px] text-slate-500 line-through">
-                  {activeOriginalPrice.toLocaleString()}
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleAddToCart}
-              disabled={isOutOfStock}
-              className={`p-3 rounded-xl font-bold text-xs transition-all duration-200 active:scale-95 ${
-                justAdded
-                  ? "bg-emerald-500 text-white border border-emerald-400"
-                  : "bg-white/5 border border-white/10 hover:border-cyan-400/50 text-slate-200 hover:text-white"
-              }`}
-              aria-label="Add to cart"
-            >
-              {justAdded ? <Check className="w-4 h-4 stroke-[3]" /> : <ShoppingCart className="w-4 h-4 text-cyan-400" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleBuyNow}
-              disabled={isOutOfStock}
-              className="px-5 py-3 rounded-xl font-bold text-xs btn-primary flex items-center gap-1.5 active:scale-95 shadow-lg shadow-blue-500/30"
-            >
-              <Zap className="w-3.5 h-3.5 fill-current" />
-              <span>Buy Now</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Full-Screen Image Lightbox Modal */}
-      {isZoomOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-8 bg-black/90 backdrop-blur-md animate-fadeIn"
-          onClick={() => setIsZoomOpen(false)}
-        >
-          <div
-            className="relative max-w-5xl max-h-[90vh] w-full flex flex-col items-center justify-center"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setIsZoomOpen(false)}
-              className="absolute -top-12 right-0 sm:top-2 sm:right-2 p-2.5 rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/20 transition-all z-20 cursor-pointer"
-              title="Close Preview"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="relative w-full h-[75vh] flex items-center justify-center p-2">
-              <img
-                src={currentImage.url}
-                alt={currentImage.altText || product.title}
-                className="max-w-full max-h-[75vh] object-contain rounded-2xl shadow-2xl select-none"
-              />
-            </div>
-
-            <div className="flex items-center justify-between w-full max-w-md px-4 mt-2 text-xs text-slate-300">
-              <span className="font-semibold truncate mr-2">{product.title}</span>
-              <span className="text-cyan-400 font-mono shrink-0">
-                {activeImageIndex + 1} / {images.length}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
-  );
+            </>
+            );
 }

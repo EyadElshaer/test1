@@ -22,19 +22,22 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export default async function HomePage() {
-  // 1. Fetch all published products with their images and categories
-  const allProducts = await prisma.product.findMany({
-    where: {
-      isPublished: true,
-      isArchived: false,
-    },
-    orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
-    include: {
-      category: { select: { name: true, slug: true } },
-      images: { orderBy: { displayOrder: "asc" } },
-      attributeValues: true,
-    },
-  });
+  // Fetch published products & store settings in parallel
+  const [allProducts, settingsRecords] = await Promise.all([
+    prisma.product.findMany({
+      where: {
+        isPublished: true,
+        isArchived: false,
+      },
+      orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
+      include: {
+        category: { select: { name: true, slug: true } },
+        images: { orderBy: { displayOrder: "asc" } },
+        attributeValues: true,
+      },
+    }),
+    prisma.storeSetting.findMany(),
+  ]);
 
   // Separate into featured and regular products
   const featuredProducts = allProducts.filter((p) => p.isFeatured);
@@ -47,9 +50,6 @@ export default async function HomePage() {
       ? regularProducts
       : allProducts;
 
-
-  // 3. Fetch store settings
-  const settingsRecords = await prisma.storeSetting.findMany();
   const settings: Record<string, string> = {};
   for (const s of settingsRecords) {
     settings[s.key] = s.value;
@@ -57,9 +57,37 @@ export default async function HomePage() {
 
   const customHeading = settings.hero_heading;
   const customSubheading = settings.hero_subheading;
+  const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://premikeys.com").replace(/\/$/, "");
+  const organizationJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: settings.store_name || "PremiKeys",
+    url: siteUrl,
+    logo: `${siteUrl}/images/premikeys-logo.png`,
+    email: settings.contact_email || "support@premikeys.com",
+  };
+  const websiteJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: settings.store_name || "PremiKeys",
+    url: siteUrl,
+    potentialAction: {
+      "@type": "SearchAction",
+      target: `${siteUrl}/products?search={search_term_string}`,
+      "query-input": "required name=search_term_string",
+    },
+  };
 
   return (
     <div className="space-y-20 sm:space-y-24 pb-16">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+      />
       {/* HERO SECTION - Refined, clean, centered, no product card on the right */}
       <section className="relative min-h-[70vh] sm:min-h-[75vh] flex items-center justify-center overflow-hidden px-4 sm:px-6 lg:px-8 pt-6 pb-12">
         {/* Ambient Subtle Glow - Lightweight on GPU */}
@@ -80,7 +108,7 @@ export default async function HomePage() {
               <>
                 Genuine Digital Software &amp; Licenses,{" "}
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-indigo-300">
-                  Delivered Instantly
+                  Verified Fast Fulfillment
                 </span>
               </>
             )}
@@ -89,7 +117,7 @@ export default async function HomePage() {
           {/* Subtitle */}
           <p className="text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed">
             {customSubheading ||
-              "Upgrade your PC with 100% authentic lifetime activation keys for Windows 11, Microsoft Office, and professional software suites. Instant fulfillment and verified order processing."}
+              "Upgrade your PC with 100% authentic activation keys for Windows 11, Microsoft Office, and digital subscriptions. Fast manual transfer verification and reliable order tracking."}
           </p>
 
           {/* Primary CTAs */}
@@ -118,8 +146,8 @@ export default async function HomePage() {
               <div className="text-xs text-slate-400">Genuine Licenses</div>
             </div>
             <div className="p-3 sm:p-4 rounded-xl bg-white/[0.02] border border-white/5">
-              <div className="text-lg font-black text-cyan-400">24/7</div>
-              <div className="text-xs text-slate-400">Instant Delivery</div>
+              <div className="text-lg font-black text-cyan-400">Fast</div>
+              <div className="text-xs text-slate-400">Manual Verification</div>
             </div>
             <div className="p-3 sm:p-4 rounded-xl bg-white/[0.02] border border-white/5">
               <div className="text-lg font-black text-emerald-400">Verified</div>

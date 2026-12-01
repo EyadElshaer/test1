@@ -15,11 +15,30 @@ export async function POST(req: Request) {
       );
     }
 
-    const { orderNumber, phone, verificationCode } = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
+    const { orderNumber, phone } = body as { orderNumber?: unknown; phone?: unknown };
 
     if (!orderNumber && !phone) {
       return NextResponse.json({ error: "Please provide an order number or phone number." }, { status: 400 });
     }
+
+    const maskPhone = (raw: string): string => {
+      const regexMasked = raw.replace(/(\+\d{2,3})(\d{2,4})(\d+)(\d{2})/, "$1 $2 *** $4");
+      if (regexMasked !== raw) return regexMasked;
+      if (raw.length <= 4) return "***";
+      return `${raw.slice(0, 3)}***${raw.slice(-2)}`;
+    };
+
+    const maskEmail = (raw: string): string => {
+      const atIdx = raw.indexOf("@");
+      if (atIdx <= 0) return "***";
+      const local = raw.slice(0, atIdx);
+      const domain = raw.slice(atIdx);
+      return `${local.slice(0, Math.min(2, local.length))}***${domain}`;
+    };
 
     // 1. Order Number Lookup
     if (orderNumber && typeof orderNumber === "string") {
@@ -56,14 +75,14 @@ export async function POST(req: Request) {
         hasScreenshot: !!order.paymentScreenshotUrl,
         customerName: order.customerName,
         // Mask customer phone & email for privacy
-        customerPhoneMasked: order.customerPhone.replace(/(\+\d{2,3})(\d{2,4})(\d+)(\d{2})/, "$1 $2 *** $4"),
-        customerEmailMasked: order.customerEmail.replace(/(.{2})(.*)(@.*)/, "$1***$3"),
+        customerPhoneMasked: maskPhone(order.customerPhone),
+        customerEmailMasked: maskEmail(order.customerEmail),
         subtotal: order.subtotal,
         discountAmount: order.discountAmount,
         promoCodeCode: order.promoCodeCode,
         totalAmount: order.totalAmount,
         currency: order.currency,
-        adminCustomerNote: order.adminCustomerNote,
+        adminCustomerNote: order.status !== "PENDING" ? order.adminCustomerNote : null,
         items: order.items.map((i: any) => ({
           id: i.id,
           productTitle: i.productTitle,

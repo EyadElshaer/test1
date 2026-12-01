@@ -58,10 +58,10 @@ export async function POST(req: Request) {
       success: true,
       message: "Test message sent successfully to your Telegram!",
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error("Telegram test failed:", error);
     return NextResponse.json(
-      { error: error?.message || "Failed to send test message." },
+      { error: "Failed to send test message." },
       { status: 500 }
     );
   }

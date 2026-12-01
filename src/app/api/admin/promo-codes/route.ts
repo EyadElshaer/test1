@@ -50,12 +50,45 @@ export async function POST(req: Request) {
     }
 
     const cleanCode = String(code).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    if (!cleanCode || cleanCode.length < 2) {
+      return NextResponse.json({ error: "Promo code must contain at least 2 alphanumeric characters." }, { status: 400 });
+    }
+
+    const parsedStart = startDate ? new Date(startDate) : null;
+    const parsedEnd = endDate ? new Date(endDate) : null;
+    if ((parsedStart && Number.isNaN(parsedStart.getTime())) || (parsedEnd && Number.isNaN(parsedEnd.getTime()))) {
+      return NextResponse.json({ error: "Invalid startDate or endDate." }, { status: 400 });
+    }
+    if (parsedStart && parsedEnd && parsedStart > parsedEnd) {
+      return NextResponse.json({ error: "startDate cannot be after endDate." }, { status: 400 });
+    }
+
+    const parsedMaxUses = maxUses !== undefined && maxUses !== null && maxUses !== "" ? parseInt(String(maxUses), 10) : null;
+    const parsedMaxPerCust =
+      maxUsesPerCustomer !== undefined && maxUsesPerCustomer !== null && maxUsesPerCustomer !== ""
+        ? parseInt(String(maxUsesPerCustomer), 10)
+        : 1;
+    const parsedMinSubtotal = minSubtotal !== undefined && minSubtotal !== null && minSubtotal !== "" ? Number(minSubtotal) : null;
+    const parsedMaxDiscount = maxDiscountAmount !== undefined && maxDiscountAmount !== null && maxDiscountAmount !== "" ? Number(maxDiscountAmount) : null;
+    const parsedMinProdPrice = minProductPrice !== undefined && minProductPrice !== null && minProductPrice !== "" ? Number(minProductPrice) : null;
+
+    if (
+      (parsedMaxUses !== null && (!Number.isFinite(parsedMaxUses) || parsedMaxUses < 1)) ||
+      !Number.isFinite(parsedMaxPerCust) ||
+      parsedMaxPerCust < 0 ||
+      (parsedMinSubtotal !== null && (!Number.isFinite(parsedMinSubtotal) || parsedMinSubtotal < 0)) ||
+      (parsedMaxDiscount !== null && (!Number.isFinite(parsedMaxDiscount) || parsedMaxDiscount < 0)) ||
+      (parsedMinProdPrice !== null && (!Number.isFinite(parsedMinProdPrice) || parsedMinProdPrice < 0))
+    ) {
+      return NextResponse.json({ error: "Numeric promo limits must be valid non-negative values." }, { status: 400 });
+    }
+
     const existing = await prisma.promoCode.findUnique({
       where: { code: cleanCode },
     });
 
     if (existing) {
-      return NextResponse.json({ error: `Promo code '${cleanCode}' already exists.` }, { status: 400 });
+      return NextResponse.json({ error: `Promo code '${cleanCode}' already exists.` }, { status: 409 });
     }
 
     const numVal = Number(discountValue);
@@ -68,17 +101,17 @@ export async function POST(req: Request) {
         code: cleanCode,
         description: description ? sanitizeString(description, 300) : null,
         discountType: discountType === "FIXED" ? "FIXED" : "PERCENTAGE",
-        discountValue: Number(discountValue),
-        startDate: startDate ? new Date(startDate) : null,
-        endDate: endDate ? new Date(endDate) : null,
+        discountValue: numVal,
+        startDate: parsedStart,
+        endDate: parsedEnd,
         isActive: isActive !== undefined ? Boolean(isActive) : true,
-        maxUses: maxUses ? parseInt(maxUses) : null,
-        maxUsesPerCustomer: maxUsesPerCustomer ? parseInt(maxUsesPerCustomer) : 1,
-        minSubtotal: minSubtotal ? Number(minSubtotal) : null,
-        maxDiscountAmount: maxDiscountAmount ? Number(maxDiscountAmount) : null,
+        maxUses: parsedMaxUses,
+        maxUsesPerCustomer: parsedMaxPerCust,
+        minSubtotal: parsedMinSubtotal,
+        maxDiscountAmount: parsedMaxDiscount,
         eligibleCategoryIds: eligibleCategoryIds ? JSON.stringify(eligibleCategoryIds) : null,
         eligibleProductIds: eligibleProductIds ? JSON.stringify(eligibleProductIds) : null,
-        minProductPrice: minProductPrice ? Number(minProductPrice) : null,
+        minProductPrice: parsedMinProdPrice,
       },
     });
 

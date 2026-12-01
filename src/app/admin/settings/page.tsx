@@ -56,7 +56,7 @@ export default function AdminSettingsPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ apiKey: settings.gemini_api_key }),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(18000),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
@@ -182,14 +182,16 @@ export default function AdminSettingsPage() {
       if (data.success && data.webhookInfo) {
         setWebhookInfo(data.webhookInfo);
       }
-    } catch {}
+    } catch { }
   };
 
+  const checkedInitialWebhookRef = React.useRef(false);
   useEffect(() => {
-    if (settings.telegram_bot_token) {
-      checkWebhookStatus();
-    }
-  }, [settings.telegram_bot_token]);
+      if (!checkedInitialWebhookRef.current && settings.telegram_bot_token) {
+        checkedInitialWebhookRef.current = true;
+        checkWebhookStatus();
+      }
+    }, [settings.telegram_bot_token]);
 
   const handleRegisterWebhook = async () => {
     setIsRegisteringWebhook(true);
@@ -369,7 +371,8 @@ export default function AdminSettingsPage() {
               </label>
               <input
                 type="text"
-                value={settings.store_name || "PremiKeys"}
+                placeholder="PremiKeys"
+                value={settings.store_name ?? ""}
                 onChange={(e) => handleChange("store_name", e.target.value)}
                 className="w-full glass-input px-3.5 py-2 rounded-xl text-xs"
               />
@@ -381,7 +384,8 @@ export default function AdminSettingsPage() {
               </label>
               <input
                 type="text"
-                value={settings.site_url || "https://premikeys.com"}
+                placeholder="https://premikeys.com"
+                value={settings.site_url ?? ""}
                 onChange={(e) => handleChange("site_url", e.target.value)}
                 className="w-full glass-input px-3.5 py-2 rounded-xl text-xs font-mono"
               />
@@ -393,7 +397,8 @@ export default function AdminSettingsPage() {
               </label>
               <input
                 type="text"
-                value={settings.currency || "EGP"}
+                placeholder="EGP"
+                value={settings.currency ?? ""}
                 onChange={(e) => handleChange("currency", e.target.value)}
                 className="w-full glass-input px-3.5 py-2 rounded-xl text-xs font-mono"
               />
@@ -405,7 +410,8 @@ export default function AdminSettingsPage() {
               </label>
               <input
                 type="email"
-                value={settings.contact_email || "support@premikeys.com"}
+                placeholder="support@premikeys.com"
+                value={settings.contact_email ?? ""}
                 onChange={(e) => handleChange("contact_email", e.target.value)}
                 className="w-full glass-input px-3.5 py-2 rounded-xl text-xs"
               />
@@ -417,7 +423,8 @@ export default function AdminSettingsPage() {
               </label>
               <input
                 type="text"
-                value={settings.contact_whatsapp || "+20 100 000 0000"}
+                placeholder="+20 100 000 0000"
+                value={settings.contact_whatsapp ?? ""}
                 onChange={(e) => handleChange("contact_whatsapp", e.target.value)}
                 className="w-full glass-input px-3.5 py-2 rounded-xl text-xs font-mono"
               />
@@ -439,7 +446,8 @@ export default function AdminSettingsPage() {
               </label>
               <input
                 type="text"
-                value={settings.announcement_banner || ""}
+                placeholder="Flash sale or store announcement banner..."
+                value={settings.announcement_banner ?? ""}
                 onChange={(e) => handleChange("announcement_banner", e.target.value)}
                 className="w-full glass-input px-3.5 py-2 rounded-xl text-xs"
               />
@@ -451,7 +459,8 @@ export default function AdminSettingsPage() {
               </label>
               <input
                 type="text"
-                value={settings.hero_heading || "Unleash Pure Gaming & Pro Software"}
+                placeholder="Genuine Digital Software & Licenses"
+                value={settings.hero_heading ?? ""}
                 onChange={(e) => handleChange("hero_heading", e.target.value)}
                 className="w-full glass-input px-3.5 py-2 rounded-xl text-xs"
               />
@@ -589,7 +598,7 @@ export default function AdminSettingsPage() {
               </label>
               <div className="relative">
                 <input
-                  type="text"
+                  type="password"
                   placeholder="e.g. 748392019:AAHkYQ_82..."
                   value={settings.telegram_bot_token || ""}
                   onChange={(e) => handleChange("telegram_bot_token", e.target.value)}
@@ -1092,12 +1101,12 @@ export default function AdminSettingsPage() {
           </div>
         </div>
 
-        {/* 7. Google reCAPTCHA v3 Bot Protection */}
+        {/* 7. Google reCAPTCHA v2 Bot Protection */}
         <div className="glass-card rounded-3xl p-6 sm:p-8 border border-white/10 space-y-4">
           <div className="flex items-center justify-between border-b border-white/10 pb-3">
             <h3 className="font-bold text-white text-base flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-cyan-400" />
-              <span>Official Google reCAPTCHA v3 Protection</span>
+              <span>Official Google reCAPTCHA v2 Protection</span>
             </h3>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -1111,13 +1120,13 @@ export default function AdminSettingsPage() {
           </div>
 
           <p className="text-xs text-slate-400 leading-relaxed">
-            Google reCAPTCHA v3 provides invisible, non-intrusive bot defense for both Customer and Admin login portals without requiring checkboxes or puzzles. You can also configure keys in <code className="text-cyan-300">.env</code>.
+            Google reCAPTCHA v2 (&ldquo;I&apos;m not a robot&rdquo; checkbox) provides bot defense for Customer and Admin login portals when brute-force thresholds trigger. You can also configure keys in <code className="text-cyan-300">.env</code>.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="text-xs font-semibold text-slate-300 block mb-1">
-                Google reCAPTCHA v3 Site Key (Client)
+                Google reCAPTCHA v2 Site Key (Client)
               </label>
               <input
                 type="text"
@@ -1130,7 +1139,7 @@ export default function AdminSettingsPage() {
 
             <div>
               <label className="text-xs font-semibold text-slate-300 block mb-1">
-                Google reCAPTCHA v3 Secret Key (Server)
+                Google reCAPTCHA v2 Secret Key (Server)
               </label>
               <input
                 type="password"
@@ -1154,7 +1163,7 @@ export default function AdminSettingsPage() {
               >
                 Google reCAPTCHA Console <ExternalLink className="w-3 h-3 inline" />
               </a>
-              , select <strong>reCAPTCHA v3</strong>, and add your domains (e.g. <code className="text-slate-300 font-mono">localhost</code> and your production domain).
+              , select <strong>reCAPTCHA v2 (&ldquo;I&apos;m not a robot&rdquo; Checkbox)</strong>, and add your domains (e.g. <code className="text-slate-300 font-mono">localhost</code> and your production domain).
             </span>
           </div>
         </div>

@@ -6,29 +6,39 @@ export interface RecaptchaVerifyResult {
   hostname?: string;
 }
 
-export const DEFAULT_SITE_KEY = "6LdWVf8tAAAAABypkK7B_ChiPGK9jCvTpoZh1rZv";
-export const DEFAULT_SECRET_KEY = "6LdWVf8tAAAAADB75JvkoSjXPHahjTg8HvaSnFoj";
-const LOCALHOST_TEST_SECRET_KEY = "6LeIxAcTAAAAAGG-vFI1TnRWxMZNFuojJ4WifJWe";
-
 export async function getRecaptchaConfig(): Promise<{ siteKey: string; enabled: boolean }> {
-  let siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY?.trim() || DEFAULT_SITE_KEY;
+  let siteKey = process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY?.trim() || "";
+  let explicitlyDisabled = false;
   try {
-    const dbSetting = await prisma.storeSetting.findUnique({
-      where: { key: "recaptcha_site_key" },
-    });
-    if (dbSetting?.value?.trim()) {
-      siteKey = dbSetting.value.trim();
+      const dbSettings = await prisma.storeSetting.findMany({
+        where: { key: { in: ["recaptcha_site_key", "recaptcha_enabled"] } },
+      });
+    const map: Record<string, string> = {};
+    for (const s of dbSettings) {
+      map[s.key] = s.value;
     }
-} catch (e) { }
+  if (map.recaptcha_enabled === "false") {
+    explicitlyDisabled = true;
+  }
+  if (map.recaptcha_site_key?.trim()) {
+    siteKey = map.recaptcha_site_key.trim();
+  }
+} catch {
+  // Fallback to environment configuration if DB lookup fails
+}
+
+if (explicitlyDisabled) {
+  return { siteKey: "", enabled: false };
+}
 
 return { siteKey, enabled: Boolean(siteKey) };
 }
 
 /**
- * Retrieve Google reCAPTCHA secret key from environment or database Store Settings
+ * Retrieve Google reCAPTCHA secret key from environment or database Store Settings.
  */
 export async function getRecaptchaSecretKey(): Promise<string> {
-  let secretKey = process.env.RECAPTCHA_SECRET_KEY?.trim() || DEFAULT_SECRET_KEY;
+  let secretKey = process.env.RECAPTCHA_SECRET_KEY?.trim() || "";
 
   try {
     const dbSetting = await prisma.storeSetting.findUnique({
@@ -37,19 +47,25 @@ export async function getRecaptchaSecretKey(): Promise<string> {
     if (dbSetting?.value?.trim()) {
       secretKey = dbSetting.value.trim();
     }
-  } catch (err) {
-    // Continue with env
+  } catch {
+    // Fallback to environment variable
   }
 
   return secretKey;
 }
 
 /**
- * Verify Google reCAPTCHA token with Google official siteverify endpoint
+ * Verify Google reCAPTCHA token with Google official siteverify endpoint.
  */
 export async function verifyGoogleRecaptcha(
-  token: string | null | undefined
+  token: string | null | undefined,
+  remoteIp?: string
 ): Promise<RecaptchaVerifyResult> {
+  const { enabled } = await getRecaptchaConfig();
+  if (!enabled) {
+    return { success: true };
+  }
+
   const secret = await getRecaptchaSecretKey();
   if (!secret) {
     // If reCAPTCHA secret is not configured in environment or database, skip external check
@@ -65,54 +81,66 @@ export async function verifyGoogleRecaptcha(
 
   try {
     const verifyUrl = "https://www.google.com/recaptcha/api/siteverify";
+    const params = new URLSearchParams({
+      secret,
+      response: token.trim(),
+    });
+    if (remoteIp && remoteIp !== "127.0.0.1") {
+      params.set("remoteip", remoteIp);
+    }
+
     const res = await fetch(verifyUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        secret,
-        response: token.trim(),
-      }),
+      body: params,
+      signal: AbortSignal.timeout(8000),
     });
 
-    let data = await res.json();
+    const data = await res.json();
 
-      // If running in localhost / dev where the localhost test site key was used, verify with Google's official test secret
-      const isLocalEnv =
-        process.env.NODE_ENV !== "production" ||
-        Boolean(process.env.NEXT_PUBLIC_SITE_URL?.includes("localhost")) ||
-        Boolean(process.env.NEXT_PUBLIC_SITE_URL?.includes("127.0.0.1"));
-      if (!data.success && isLocalEnv && secret === DEFAULT_SECRET_KEY) {
-        const fallbackRes = await fetch(verifyUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            secret: LOCALHOST_TEST_SECRET_KEY,
-            response: token.trim(),
-          }),
-        });
-        const fallbackData = await fallbackRes.json();
-        if (fallbackData.success) {
-          data = fallbackData;
-        }
-      }
-
-      if (!data.success) {
-        const errorCodes = data["error-codes"] ? data["error-codes"].join(", ") : "verification_failed";
-        return {
-          success: false,
-          error: `reCAPTCHA verification failed (${errorCodes}). Please check the box again.`,
-        };
-      }
-
-      return {
-        success: true,
-        hostname: data.hostname,
-      };
-    } catch (err: any) {
-      console.error("Google reCAPTCHA verification exception:", err);
+    if (!data.success) {
+      const errorCodes = Array.isArray(data["error-codes"])
+        ? data["error-codes"].join(", ")
+        : "verification_failed";
       return {
         success: false,
-        error: "Unable to contact Google reCAPTCHA verification service.",
+        error: `reCAPTCHA verification failed (${errorCodes}). Please check the box again.`,
       };
     }
+
+    // In production with a non-localhost NEXT_PUBLIC_SITE_URL, verify returned hostname matches
+    const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+    if (
+      process.env.NODE_ENV === "production" &&
+      siteUrl &&
+      !siteUrl.includes("localhost") &&
+      !siteUrl.includes("127.0.0.1") &&
+      typeof data.hostname === "string" &&
+      data.hostname.trim()
+    ) {
+      try {
+        const expectedHost = new URL(siteUrl).hostname.toLowerCase();
+        const actualHost = data.hostname.trim().toLowerCase();
+        if (actualHost !== expectedHost && !actualHost.endsWith(`.${expectedHost}`)) {
+          return {
+            success: false,
+            error: "reCAPTCHA hostname mismatch. Please refresh and try again.",
+          };
+        }
+      } catch {
+        // Ignore malformed site URL
+      }
+    }
+
+    return {
+      success: true,
+      hostname: data.hostname,
+    };
+  } catch (err) {
+    console.error("Google reCAPTCHA verification exception:", err);
+    return {
+      success: false,
+      error: "Unable to contact Google reCAPTCHA verification service.",
+    };
   }
+}

@@ -17,7 +17,15 @@ export async function POST(req: Request) {
       );
     }
 
-    const { code, subtotal, items } = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ valid: false, message: "Invalid request payload." }, { status: 400 });
+    }
+    const { code, subtotal, items } = body as {
+      code?: unknown;
+      subtotal?: unknown;
+      items?: unknown;
+    };
 
     if (!code || typeof code !== "string") {
       return NextResponse.json({ valid: false, message: "Promo code is required." }, { status: 400 });
@@ -58,25 +66,49 @@ export async function POST(req: Request) {
 
     try {
       if (promo.eligibleProductIds) eligibleProductIds = JSON.parse(promo.eligibleProductIds);
-    } catch (e) { /* ignore */ }
-    try {
-      if (promo.eligibleCategoryIds) eligibleCategoryIds = JSON.parse(promo.eligibleCategoryIds);
-    } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
+  try {
+    if (promo.eligibleCategoryIds) eligibleCategoryIds = JSON.parse(promo.eligibleCategoryIds);
+} catch { /* ignore */ }
 
-    // If item details provided, calculate item-level qualification including minProductPrice
-    if (Array.isArray(items) && items.length > 0) {
-      let qualifyingSum = 0;
-      for (const item of items) {
-        const itemPrice = Number(item.price) || 0;
-        const itemQty = Number(item.quantity) || 1;
+// If item details provided, calculate item-level qualification including minProductPrice, product whitelist & category whitelist
+if (Array.isArray(items) && items.length > 0) {
+  const requestedIds = Array.from(
+    new Set(
+      items
+        .map((it: { productId?: unknown }) => (typeof it?.productId === "string" ? it.productId : ""))
+        .filter(Boolean)
+    )
+  );
+  const dbProducts =
+    requestedIds.length > 0
+      ? await prisma.product.findMany({
+        where: { id: { in: requestedIds } },
+        select: { id: true, categoryId: true, salePrice: true },
+      })
+      : [];
+  const dbProdMap = new Map(dbProducts.map((p) => [p.id, p]));
 
-        // Check minProductPrice rule: "The promo code does not apply to products priced below a specified minimum price."
-        if (promo.minProductPrice && itemPrice < promo.minProductPrice) {
-          continue; // Item does not qualify
+  let qualifyingSum = 0;
+    for (const rawItem of items as Array<{ productId?: unknown; price?: unknown; quantity?: unknown }>) {
+      const pid = typeof rawItem?.productId === "string" ? rawItem.productId : "";
+      const dbProd = pid ? dbProdMap.get(pid) : undefined;
+      const clientPrice = Number(rawItem?.price) || 0;
+      const itemPrice = clientPrice > 0 ? clientPrice : dbProd?.salePrice || 0;
+      const itemQty = Math.max(1, Math.min(50, parseInt(String(rawItem?.quantity ?? "1"), 10) || 1));
+
+      // Check minProductPrice rule
+      if (promo.minProductPrice && itemPrice < promo.minProductPrice) {
+        continue;
+      }
+
+      // Check product ID whitelist if set
+        if (eligibleProductIds.length > 0 && !eligibleProductIds.includes(pid)) {
+          continue;
         }
 
-        // Check product ID whitelist if set
-        if (eligibleProductIds.length > 0 && !eligibleProductIds.includes(item.productId)) {
+        // Check category ID whitelist if set (when DB product exists)
+        if (eligibleCategoryIds.length > 0 && (!dbProd || !eligibleCategoryIds.includes(dbProd.categoryId))) {
           continue;
         }
 
@@ -86,7 +118,7 @@ export async function POST(req: Request) {
       if (qualifyingSum <= 0) {
         return NextResponse.json({
           valid: false,
-          message: promo.minProductPrice 
+          message: promo.minProductPrice
             ? `This code only applies to qualifying items priced at ${promo.minProductPrice} EGP or higher.`
             : "None of the items in your cart are eligible for this promo code.",
         }, { status: 400 });

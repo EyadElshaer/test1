@@ -5,6 +5,7 @@ import prisma from "@/lib/prisma";
 import { requireAdmin, logAdminAudit } from "@/lib/auth";
 import { syncOrderToGoogleSheets } from "@/lib/googleSheets";
 import { isValidId, sanitizeText } from "@/lib/sanitizer";
+import { getClientIp } from "@/lib/security";
 
 const VALID_ORDER_STATUSES = new Set([
   "PENDING",
@@ -13,6 +14,13 @@ const VALID_ORDER_STATUSES = new Set([
   "DONE",
   "REFUND_REQUESTED",
   "REFUND_APPROVED",
+  "REFUNDED",
+]);
+
+const VALID_PAYMENT_STATUSES = new Set([
+  "AWAITING_VERIFICATION",
+  "VERIFIED",
+  "REJECTED",
   "REFUNDED",
 ]);
 
@@ -63,6 +71,10 @@ export async function PATCH(
     if (!isValidId(id)) {
       return NextResponse.json({ error: "Invalid order ID." }, { status: 400 });
     }
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
     const {
       status,
       paymentStatus,
@@ -70,14 +82,26 @@ export async function PATCH(
       adminInternalNote,
       rejectionReason,
       purgeScreenshot,
-    } = await req.json();
+  } = body as {
+    status?: unknown;
+    paymentStatus?: unknown;
+    adminCustomerNote?: unknown;
+    adminInternalNote?: unknown;
+    rejectionReason?: unknown;
+    purgeScreenshot?: unknown;
+  };
 
-    if (status && !VALID_ORDER_STATUSES.has(status)) {
+    if (status !== undefined && (typeof status !== "string" || !VALID_ORDER_STATUSES.has(status))) {
       return NextResponse.json({ error: "Invalid order status value." }, { status: 400 });
+    }
+
+    if (paymentStatus !== undefined && (typeof paymentStatus !== "string" || !VALID_PAYMENT_STATUSES.has(paymentStatus))) {
+      return NextResponse.json({ error: "Invalid payment status value." }, { status: 400 });
     }
 
     const existingOrder = await prisma.order.findUnique({
       where: { id },
+      include: { items: true },
     });
 
     if (!existingOrder) {
@@ -85,108 +109,126 @@ export async function PATCH(
     }
 
     const fromStatus = existingOrder.status;
-    const newStatus = status || fromStatus;
+    const newStatus = typeof status === "string" ? status : fromStatus;
     const isStatusChanged = newStatus !== fromStatus;
+
+    const sanitizedCustomerNote =
+      adminCustomerNote !== undefined
+        ? adminCustomerNote === null
+          ? null
+          : sanitizeText(adminCustomerNote, 4000)
+        : existingOrder.adminCustomerNote;
+
+    const sanitizedInternalNote =
+      adminInternalNote !== undefined
+        ? adminInternalNote === null
+          ? null
+          : sanitizeText(adminInternalNote, 4000)
+        : existingOrder.adminInternalNote;
+
+    const sanitizedRejectionReason =
+      rejectionReason !== undefined
+        ? rejectionReason === null
+          ? null
+          : sanitizeText(rejectionReason, 1000)
+        : existingOrder.rejectionReason;
 
     // Auto-delete payment screenshot if order moves away from PENDING, or if explicitly requested
     const shouldDeleteScreenshot =
       Boolean(existingOrder.paymentScreenshotUrl) &&
       ((fromStatus === "PENDING" && newStatus !== "PENDING") || purgeScreenshot === true);
 
-    if (shouldDeleteScreenshot && existingOrder.paymentScreenshotUrl) {
-      const filename = path.basename(existingOrder.paymentScreenshotUrl.split("?")[0]);
-
-      // 1. Delete from PostgreSQL database storage (UploadedFile) to immediately reclaim storage space
-      try {
-        await prisma.uploadedFile.deleteMany({
-          where: { filename },
-        });
-      } catch (fileErr) {
-        console.warn("Failed to delete screenshot from database storage:", fileErr);
-      }
-
-      // 2. Delete from local disk storage if present
-      try {
-        const diskPath = path.join(process.cwd(), "storage", "screenshots", filename);
-        if (fs.existsSync(diskPath)) {
-          fs.unlinkSync(diskPath);
-        }
-      } catch (diskErr) {
-        console.warn("Failed to delete screenshot from disk storage:", diskErr);
-      }
-    }
-
-    const updatedOrder = await prisma.$transaction(async (tx: any) => {
-      const updateData: any = {
-        status: newStatus,
-        paymentStatus:
-          paymentStatus ||
-          (newStatus === "APPROVED" || newStatus === "DONE"
-            ? "VERIFIED"
-            : newStatus === "REJECTED"
-            ? "REJECTED"
-            : existingOrder.paymentStatus),
-        adminCustomerNote:
-          adminCustomerNote !== undefined
-            ? adminCustomerNote === null
-              ? null
-              : sanitizeText(adminCustomerNote, 4000)
-            : existingOrder.adminCustomerNote,
-        adminInternalNote:
-          adminInternalNote !== undefined
-            ? adminInternalNote === null
-              ? null
-              : sanitizeText(adminInternalNote, 4000)
-            : existingOrder.adminInternalNote,
-        rejectionReason:
-          rejectionReason !== undefined
-            ? rejectionReason === null
-              ? null
-              : sanitizeText(rejectionReason, 1000)
-            : existingOrder.rejectionReason,
+        const updatedOrder = await prisma.$transaction(async (tx) => {
+          const updateData: {
+            status: string;
+            paymentStatus: string;
+            adminCustomerNote: string | null;
+            adminInternalNote: string | null;
+            rejectionReason: string | null;
+            paymentScreenshotUrl?: null;
+          } = {
+            status: newStatus,
+            paymentStatus:
+          typeof paymentStatus === "string"
+              ? paymentStatus
+              : newStatus === "APPROVED" || newStatus === "DONE"
+                ? "VERIFIED"
+                : newStatus === "REJECTED"
+                  ? "REJECTED"
+            : existingOrder.paymentStatus,
+      adminCustomerNote: sanitizedCustomerNote,
+        adminInternalNote: sanitizedInternalNote,
+          rejectionReason: sanitizedRejectionReason,
       };
 
-      if (shouldDeleteScreenshot) {
-        updateData.paymentScreenshotUrl = null;
-      }
+  if (shouldDeleteScreenshot) {
+    updateData.paymentScreenshotUrl = null;
+  }
 
-      const order = await tx.order.update({
-        where: { id },
-        data: updateData,
-        include: {
-          items: true,
-          statusHistory: { orderBy: { createdAt: "asc" } },
-          refundRequests: true,
-        },
-      });
-
-      if (isStatusChanged) {
-        await tx.orderStatusHistory.create({
-          data: {
-            orderId: id,
-            fromStatus,
-            toStatus: newStatus,
-            changedBy: admin.username,
-            notes:
-              adminCustomerNote ||
-              `Status updated from ${fromStatus} to ${newStatus}${
-                shouldDeleteScreenshot
-                  ? " (Payment receipt proof purged from DB storage to free space)"
-                  : ""
-              }`,
-          },
+  // Restore product stock if transitioning from active (PENDING / APPROVED) -> REJECTED
+  if ((fromStatus === "PENDING" || fromStatus === "APPROVED") && newStatus === "REJECTED") {
+    for (const item of existingOrder.items) {
+      if (item.productId && item.quantity > 0) {
+        await tx.product.updateMany({
+          where: { id: item.productId },
+          data: { stockQuantity: { increment: item.quantity } },
         });
       }
+    }
+  }
 
-      return order;
+  const order = await tx.order.update({
+    where: { id },
+    data: updateData,
+    include: {
+      items: true,
+      statusHistory: { orderBy: { createdAt: "asc" } },
+      refundRequests: true,
+    },
+  });
+
+  if (isStatusChanged) {
+    await tx.orderStatusHistory.create({
+      data: {
+        orderId: id,
+        fromStatus,
+        toStatus: newStatus,
+        changedBy: admin.username,
+        notes:
+          sanitizedCustomerNote ||
+          `Status updated from ${fromStatus} to ${newStatus}${shouldDeleteScreenshot
+            ? " (Payment receipt proof purged from DB storage to free space)"
+            : ""
+          }`,
+      },
     });
+  }
 
-    await logAdminAudit(
-      admin.id,
-      "ORDER_UPDATED",
-      `Order ${existingOrder.orderNumber} updated. Status: ${fromStatus} -> ${newStatus}${
-        shouldDeleteScreenshot ? " (Receipt screenshot purged to free database storage)" : ""
-      }`
+  return order;
+});
+
+// Delete screenshot file ONLY AFTER database transaction commits successfully
+if (shouldDeleteScreenshot && existingOrder.paymentScreenshotUrl) {
+  const filename = path.basename(existingOrder.paymentScreenshotUrl.split("?")[0]);
+  await prisma.uploadedFile.deleteMany({ where: { filename } }).catch((fileErr) => {
+    console.warn("Failed to delete screenshot from database storage:", fileErr);
+  });
+  try {
+    const diskPath = path.join(process.cwd(), "storage", "screenshots", filename);
+    if (fs.existsSync(diskPath)) {
+      fs.unlinkSync(diskPath);
+    }
+  } catch (diskErr) {
+    console.warn("Failed to delete screenshot from disk storage:", diskErr);
+  }
+}
+
+await logAdminAudit(
+  admin.id,
+  "ORDER_UPDATED",
+  `Order ${existingOrder.orderNumber} updated. Status: ${fromStatus} -> ${newStatus}${shouldDeleteScreenshot ? " (Receipt screenshot purged to free database storage)" : ""
+      }`,
+      getClientIp(req)
     );
 
     // Sync updated order state to Google Sheets
@@ -218,13 +260,30 @@ export async function DELETE(
     }
     const existingOrder = await prisma.order.findUnique({
       where: { id },
+      include: { items: true },
     });
 
     if (!existingOrder) {
       return NextResponse.json({ error: "Order not found." }, { status: 404 });
     }
 
-    // Delete associated screenshot if exists
+    await prisma.$transaction(async (tx) => {
+      if (existingOrder.status === "PENDING") {
+        for (const item of existingOrder.items) {
+          if (item.productId && item.quantity > 0) {
+            await tx.product.updateMany({
+              where: { id: item.productId },
+              data: { stockQuantity: { increment: item.quantity } },
+            });
+          }
+        }
+      }
+      await tx.order.delete({
+        where: { id },
+      });
+    });
+
+    // Delete associated screenshot if exists (after DB delete commits)
     if (existingOrder.paymentScreenshotUrl) {
       const filename = path.basename(existingOrder.paymentScreenshotUrl.split("?")[0]);
       await prisma.uploadedFile.deleteMany({ where: { filename } }).catch(() => {});
@@ -234,20 +293,16 @@ export async function DELETE(
       } catch {}
     }
 
-    // Cascade delete items, status history, refund requests
-    await prisma.order.delete({
-      where: { id },
-    });
-
     await logAdminAudit(
       admin.id,
       "ORDER_DELETED",
-      `Order ${existingOrder.orderNumber} deleted permanently by ${admin.username}.`
+      `Order ${ existingOrder.orderNumber } deleted permanently by ${ admin.username }.`,
+      getClientIp(req)
     );
 
     return NextResponse.json({
       success: true,
-      message: `Order ${existingOrder.orderNumber} deleted successfully.`,
+      message: `Order ${ existingOrder.orderNumber } deleted successfully.`,
     });
   } catch (error) {
     console.error("Failed to delete order:", error);

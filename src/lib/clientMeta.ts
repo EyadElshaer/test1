@@ -103,19 +103,26 @@ export function parseUserAgent(uaString: string): { device: string; os: string; 
 export async function extractClientMeta(reqHeaders?: Headers): Promise<ParsedClientMeta> {
   const h = reqHeaders || (await headers());
 
-  // IP extraction
+  // IP extraction (consistent precedence with src/lib/security.ts)
   const rawIp =
+    h.get("cf-connecting-ip")?.trim() ||
+    h.get("x-real-ip")?.trim() ||
     h.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    h.get("x-real-ip") ||
-    h.get("cf-connecting-ip") ||
     "127.0.0.1";
 
-  const cleanIp = rawIp.replace(/^::ffff:/, "");
+  const cleanIp = rawIp.replace(/^::ffff:/, "").slice(0, 45) || "127.0.0.1";
 
-  // Location extraction
+  // Location extraction (guard against malformed percent-encoded headers)
   const countryCode = (h.get("x-vercel-ip-country") || h.get("cf-ipcountry") || "").toUpperCase();
   const rawCity = h.get("x-vercel-ip-city") || "";
-  const city = rawCity ? decodeURIComponent(rawCity) : "";
+  let city = "";
+  if (rawCity) {
+    try {
+      city = decodeURIComponent(rawCity);
+    } catch {
+      city = rawCity;
+    }
+  }
 
   let country = COUNTRY_NAMES[countryCode] || countryCode;
   if (!country) {
@@ -127,7 +134,7 @@ export async function extractClientMeta(reqHeaders?: Headers): Promise<ParsedCli
   }
 
   // User-Agent extraction
-  const userAgent = h.get("user-agent") || "";
+  const userAgent = (h.get("user-agent") || "").slice(0, 500);
   const { device, os, browser } = parseUserAgent(userAgent);
 
   return {

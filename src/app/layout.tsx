@@ -16,14 +16,19 @@ export const viewport: Viewport = {
   themeColor: "#030712",
 };
 
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://premikeys.com").replace(/\/$/, "");
+
 export const metadata: Metadata = {
-  metadataBase: new URL("https://premikeys.com"),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "PremiKeys | Genuine Software and Licences",
+    default: "PremiKeys | Genuine Software and Licenses",
     template: "%s | PremiKeys",
   },
   description:
     "Official store for genuine Windows 11 activation keys, Microsoft Office suites, cybersecurity tools, and professional software licenses with verified manual payment fulfillment.",
+  alternates: {
+    canonical: "/",
+  },
   keywords: [
     "windows 11 pro key",
     "office 2024 license",
@@ -36,11 +41,20 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "PremiKeys" }],
   openGraph: {
-    title: "PremiKeys | Genuine Software and Licences",
+    type: "website",
+    url: SITE_URL,
+    title: "PremiKeys | Genuine Software and Licenses",
     description:
-      "Instant digital activations for Windows 11 Pro, Microsoft Office, and verified software licenses with manual InstaPay and wallet payments.",
+    "Fast digital activations for Windows 11 Pro, Microsoft Office, and verified software licenses with manual InstaPay and wallet payments.",
     siteName: "PremiKeys",
     images: [{ url: "/images/premikeys-logo.png", width: 800, height: 800, alt: "PremiKeys" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "PremiKeys | Genuine Software and Licenses",
+    description:
+      "Genuine digital activation keys for Windows 11, Microsoft Office, and software licenses.",
+    images: ["/images/premikeys-logo.png"],
   },
   icons: {
     icon: [
@@ -60,12 +74,18 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body className="min-h-screen bg-[#030712] text-slate-100 flex flex-col antialiased selection:bg-cyan-500 selection:text-black">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2 focus:rounded-xl focus:bg-cyan-500 focus:text-slate-950 focus:font-bold focus:text-xs"
+        >
+          Skip to main content
+        </a>
         <AuthProvider>
           <GoogleOneTap />
           <CartProvider>
             <AnnouncementBanner />
             <Header />
-            <main className="flex-1 w-full">{children}</main>
+            <main id="main-content" className="flex-1 w-full">{children}</main>
             <CartDrawer />
             <CookieNotice />
             <Footer />

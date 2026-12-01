@@ -28,8 +28,18 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = await req.json();
-    const { name, identifier, email, phone, countryCode, password } = body;
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
+    const { name, identifier, email, phone, countryCode, password } = body as {
+      name?: unknown;
+      identifier?: unknown;
+      email?: unknown;
+      phone?: unknown;
+      countryCode?: unknown;
+      password?: unknown;
+    };
 
     const cleanName = sanitizeString(name, 70);
     if (!cleanName || cleanName.length < 2) {
@@ -51,8 +61,10 @@ export async function POST(req: Request) {
     }
 
     // Determine email and phone from fields or generic identifier
-    let parsedEmail = email ? sanitizeString(email, 100).toLowerCase() : null;
-    let parsedPhone = phone ? normalizePhone(sanitizeString(phone, 30)) : null;
+    let parsedEmail =
+      typeof email === "string" && email.trim() ? sanitizeString(email, 100).toLowerCase() : null;
+    let parsedPhone =
+      typeof phone === "string" && phone.trim() ? normalizePhone(sanitizeString(phone, 30)) : null;
 
     if (identifier && typeof identifier === "string" && identifier.trim()) {
       const trimmed = sanitizeString(identifier, 100);
@@ -61,6 +73,10 @@ export async function POST(req: Request) {
       } else {
         parsedPhone = normalizePhone(trimmed);
       }
+    }
+
+    if (parsedEmail && !isEmail(parsedEmail)) {
+      return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
     }
 
     if (!parsedEmail && !parsedPhone) {
@@ -72,7 +88,10 @@ export async function POST(req: Request) {
 
     // Validate phone number format and exact digit length for the specified country
     if (parsedPhone) {
-      let targetCountry = countryCode ? findCountryByCode(countryCode) : null;
+      let targetCountry =
+        typeof countryCode === "string" && countryCode.trim()
+          ? findCountryByCode(countryCode)
+          : null;
       if (!targetCountry) {
         const detected = detectCountryFromPhone(parsedPhone);
         targetCountry = detected.country;
@@ -93,12 +112,6 @@ export async function POST(req: Request) {
         where: { email: parsedEmail },
       });
       if (existingByEmail) {
-        if (existingByEmail.authProvider === "google" && !existingByEmail.passwordHash) {
-          return NextResponse.json(
-            { error: "An account with this email was created using Google. Please sign in with 'Continue with Google'." },
-            { status: 400 }
-          );
-        }
         return NextResponse.json(
           { error: "An account with this email address already exists. Please log in." },
           { status: 400 }
@@ -152,7 +165,13 @@ export async function POST(req: Request) {
       user: newUser,
       message: "Account created successfully!",
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
+    if ((error as { code?: string })?.code === "P2002") {
+      return NextResponse.json(
+        { error: "An account with this email or phone number already exists. Please log in." },
+        { status: 409 }
+      );
+    }
     console.error("Registration error:", error);
     return NextResponse.json(
       { error: "Failed to create account. Please try again." },

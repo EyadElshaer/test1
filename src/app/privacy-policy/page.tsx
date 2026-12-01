@@ -2,8 +2,9 @@ import Link from "next/link";
 import { ShieldCheck, Lock, Eye, FileText, ArrowLeft } from "lucide-react";
 
 export const metadata = {
-  title: "Privacy Policy | PremiKeys",
+  title: "Privacy Policy",
   description: "Customer Privacy Policy for PremiKeys digital products store.",
+  alternates: { canonical: "/privacy-policy" },
 };
 
 export default function PrivacyPolicyPage() {

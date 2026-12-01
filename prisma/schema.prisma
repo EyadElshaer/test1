@@ -215,6 +215,7 @@ model PaymentMethod {
   isActive               Boolean  @default(true)
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
+  @@index([isActive, displayOrder])
 }
 
 model PromoCode {
@@ -251,7 +252,10 @@ model PromoCodeUsage {
   promoCode      PromoCode @relation(fields: [promoCodeId], references: [id], onDelete: Cascade)
 
   @@index([promoCodeId])
+  @@index([promoCodeId, customerPhone])
+  @@index([promoCodeId, customerEmail])
   @@index([customerPhone])
+  @@index([orderId])
 }
 
 model Order {
@@ -282,7 +286,7 @@ model Order {
   items              OrderItem[]
   statusHistory      OrderStatusHistory[]
   refundRequests     RefundRequest[]
-  promoCode          PromoCode?           @relation(fields: [promoCodeId], references: [id])
+  promoCode          PromoCode?           @relation(fields: [promoCodeId], references: [id], onDelete: SetNull)
   userId             String?
   user               User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
 
@@ -290,7 +294,12 @@ model Order {
   @@index([customerPhone])
   @@index([customerEmail])
   @@index([status])
+  @@index([status, createdAt])
+  @@index([createdAt])
   @@index([userId])
+  @@index([userId, createdAt])
+  @@index([paymentScreenshotUrl])
+  @@index([paymentReference])
 }
 
 model OrderItem {
@@ -346,6 +355,7 @@ model RefundRequest {
   @@index([orderId])
   @@index([refundNumber])
   @@index([status])
+  @@index([status, createdAt])
 }
 
 model RefundStatusHistory {
@@ -392,5 +402,6 @@ model UploadedFile {
   createdAt DateTime @default(now())
 
   @@index([filename])
+  @@index([category, createdAt])
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Loader2, AlertCircle, X, ExternalLink, Key, Copy, Check } from "lucide-react";
+import { Loader2 } from "lucide-react";
 
 interface GoogleSignInButtonProps {
   redirectUrl?: string;
@@ -18,17 +18,14 @@ export function GoogleSignInButton({
 }: GoogleSignInButtonProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [isConfigured, setIsConfigured] = useState<boolean | null>(null);
-  const [showConfigModal, setShowConfigModal] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Check if Google OAuth credentials have been added to .env
   useEffect(() => {
     let isMounted = true;
     fetch("/api/auth/google/status")
-      .then((res) => res.json())
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (isMounted) {
-          setIsConfigured(Boolean(data.configured));
+          setIsConfigured(Boolean(data?.configured));
         }
       })
       .catch(() => {
@@ -39,42 +36,33 @@ export function GoogleSignInButton({
     };
   }, []);
 
+  // Hide Google OAuth button gracefully if not configured server-side (avoid exposing internal setup hints to visitors)
+  if (isConfigured === false) {
+    return null;
+  }
+
   const handleClick = (e: React.MouseEvent) => {
     e.preventDefault();
-    if (disabled || isLoading) return;
-
-    // If server reports Google credentials are not yet configured in .env, display the setup guide modal
-    if (isConfigured === false) {
-      setShowConfigModal(true);
-      return;
-    }
+    if (disabled || isLoading || isConfigured === null) return;
 
     setIsLoading(true);
     const targetUrl = `/api/auth/google?redirect=${encodeURIComponent(redirectUrl)}`;
     window.location.href = targetUrl;
   };
 
-  const copyToClipboard = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(id);
-    setTimeout(() => setCopiedKey(null), 2000);
-  };
-
   return (
-    <>
-      <button
-        type="button"
-        onClick={handleClick}
-        disabled={disabled || isLoading}
-        className={`w-full relative group py-3 px-4 rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.09] active:scale-[0.985] text-white font-medium text-xs shadow-md transition-all duration-200 flex items-center justify-center gap-3 select-none backdrop-blur-md overflow-hidden ${
-          disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
-        } ${className}`}
-        aria-label={text}
-      >
-        {/* Subtle hover gradient glow */}
-        <div className="absolute inset-0 bg-gradient-to-r from-blue-500/10 via-cyan-500/10 to-indigo-500/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
+        <button
+          type="button"
+          onClick={handleClick}
+          disabled={disabled || isLoading || isConfigured === null}
+          className={`w-full relative group py-3 px-4 rounded-xl border border-white/15 bg-white/[0.04] hover:bg-white/[0.09] active:scale-[0.985] text-white font-medium text-xs shadow-md transition-all duration-200 flex items-center justify-center gap-3 select-none backdrop-blur-md overflow-hidden ${disabled || isConfigured === null ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+            } ${className}`}
+          aria-label={text}
+        >
+          {/* Subtle hover gradient glow */}
+          <div className="absolute inset-0 bg-gradient-to-r from-blue-500/10 via-cyan-500/10 to-indigo-500/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
 
-        {isLoading ? (
+      {isLoading ? (
           <>
             <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
             <span className="text-slate-200">Connecting to Google...</span>
@@ -109,121 +97,6 @@ export function GoogleSignInButton({
             </span>
           </>
         )}
-      </button>
-
-      {/* Setup Required Modal (Shown if credentials are not yet configured in .env) */}
-      {showConfigModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="relative w-full max-w-lg rounded-3xl bg-[#0c1427] border border-cyan-500/30 p-6 sm:p-7 shadow-2xl space-y-5 text-left text-slate-200">
-            {/* Close button */}
-            <button
-              onClick={() => setShowConfigModal(false)}
-              className="absolute top-4 right-4 p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center shrink-0">
-                <Key className="w-5 h-5 text-amber-400" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-white">Google OAuth Setup Required</h3>
-                <p className="text-xs text-slate-400">
-                  Enable one-click Google Sign-In by adding your Google Cloud keys.
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-3 text-xs text-slate-300 bg-black/40 rounded-2xl p-4 border border-white/10">
-              <p className="font-semibold text-white">
-                1. Add these 2 variables to your <code className="text-cyan-400 font-mono">.env</code> file:
-              </p>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/5 font-mono text-[11px]">
-                  <span className="text-slate-300 truncate">
-                    GOOGLE_CLIENT_ID=&quot;your_google_client_id.apps.googleusercontent.com&quot;
-                  </span>
-                  <button
-                    onClick={() =>
-                      copyToClipboard(
-                        'GOOGLE_CLIENT_ID="your_google_client_id.apps.googleusercontent.com"',
-                        "id"
-                      )
-                    }
-                    className="ml-2 text-cyan-400 hover:text-cyan-300 shrink-0"
-                    title="Copy"
-                  >
-                    {copiedKey === "id" ? (
-                      <Check className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-white/5 font-mono text-[11px]">
-                  <span className="text-slate-300 truncate">
-                    GOOGLE_CLIENT_SECRET=&quot;your_google_client_secret&quot;
-                  </span>
-                  <button
-                    onClick={() =>
-                      copyToClipboard(
-                        'GOOGLE_CLIENT_SECRET="your_google_client_secret"',
-                        "secret"
-                      )
-                    }
-                    className="ml-2 text-cyan-400 hover:text-cyan-300 shrink-0"
-                    title="Copy"
-                  >
-                    {copiedKey === "secret" ? (
-                      <Check className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2 text-xs text-slate-300">
-              <p className="font-semibold text-white">
-                2. In Google Cloud Console &gt; Credentials &gt; OAuth 2.0 Client ID:
-              </p>
-              <ul className="list-disc list-inside space-y-1 text-slate-400 pl-1">
-                <li>
-                  <strong>Authorized JavaScript origins:</strong>{" "}
-                  <code className="text-cyan-400 font-mono">http://localhost:3000</code>
-                </li>
-                <li>
-                  <strong>Authorized redirect URIs:</strong>{" "}
-                  <code className="text-cyan-400 font-mono">
-                    http://localhost:3000/api/auth/google/callback
-                  </code>
-                </li>
-              </ul>
-            </div>
-
-            <div className="pt-2 flex items-center justify-between gap-3">
-              <a
-                href="https://console.cloud.google.com/apis/credentials"
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs text-cyan-400 hover:text-cyan-300 font-semibold flex items-center gap-1.5"
-              >
-                <span>Open Google Cloud Console</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <button
-                type="button"
-                onClick={() => setShowConfigModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-white/10 hover:bg-white/20 text-white transition-colors"
-              >
-                Got It
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
+    </button >
   );
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdmin, logAdminAudit } from "@/lib/auth";
-import { getActiveLockouts, unblockIp } from "@/lib/security";
+import { getActiveLockouts, getClientIp, unblockIp } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
@@ -34,27 +34,35 @@ export async function POST(req: Request) {
     if (!auth.authorized) return auth.response;
     const admin = auth.admin;
 
-    const body = await req.json();
-    const { action, ip } = body;
-
-    if (action === "unblock" && ip) {
-      const unblocked = unblockIp(ip);
-      await logAdminAudit(
-        admin.id,
-        "SECURITY_IP_UNBLOCKED",
-        `Admin unblocked restricted IP or target: ${ip}`
-      );
-
-      return NextResponse.json({
-        success: true,
-        unblocked,
-        message: unblocked ? `IP/Target ${ip} was successfully unblocked.` : `No active lockout found for ${ip}.`,
-      });
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
     }
+    const { action, ip } = body as { action?: unknown; ip?: unknown };
 
-    return NextResponse.json({ error: "Invalid action" }, { status: 400 });
-  } catch (error) {
-    console.error("Error updating security state:", error);
-    return NextResponse.json({ error: "Failed to update security state." }, { status: 500 });
+      if (action === "unblock") {
+        if (typeof ip !== "string" || ip.trim().length < 3) {
+          return NextResponse.json({ error: "Valid IP address or identifier is required." }, { status: 400 });
+        }
+        const cleanIp = ip.trim();
+        const unblocked = unblockIp(cleanIp);
+        await logAdminAudit(
+          admin.id,
+          "SECURITY_IP_UNBLOCKED",
+            `Admin unblocked restricted IP or target: ${cleanIp}`,
+          getClientIp(req)
+        );
+
+        return NextResponse.json({
+          success: true,
+          unblocked,
+          message: unblocked ? `IP/Target ${cleanIp} was successfully unblocked.` : `No active lockout found for ${cleanIp}.`,
+        });
+      }
+
+      return NextResponse.json({ error: "Invalid action" }, { status: 400 });
+    } catch (error) {
+      console.error("Error updating security state:", error);
+      return NextResponse.json({ error: "Failed to update security state." }, { status: 500 });
+    }
   }
-}

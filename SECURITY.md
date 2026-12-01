@@ -8,7 +8,7 @@ PremiKeys is hardened according to **OWASP ASVS 5.0.0** and **OWASP Top 10:2025*
 - **Authentication & Session Security**:
   - Passwords hashed with `bcryptjs` (work factor 12 for customers/staff, constant-time dummy hash comparison on unknown identifiers to prevent timing enumeration).
   - Progressive exponential tarpit delays (`applyTarpitDelay`), IP + identifier brute-force lockouts (`src/lib/security.ts`), and CAPTCHA challenges after 2 failed attempts.
-  - Cryptographically random 256-bit (`crypto.randomBytes(32)`) server-side session tokens stored in `UserSession` and `AdminSession` with `HttpOnly`, `SameSite=Lax`, and `Secure` (production) flags.
+  - Cryptographically random 256-bit (`crypto.randomBytes(32)`) server-side session tokens stored as `sha256:` hashes in `UserSession` and `AdminSession` with `HttpOnly`, `SameSite=Lax`, and `Secure` (production) flags.
   - Immediate server-side session revocation upon logout, password change, or admin revocation.
 - **Granular Role-Based Access Control (RBAC)**:
   - Roles: `SUPER_ADMIN`, `ADMIN` (with granular permission scopes: `orders`, `refunds`, `products`, `categories`, `filters`, `promo-codes`, `payment-methods`, `faq`, `customers`, `staff`, `settings`, `security`), and `Customer`.
@@ -17,7 +17,7 @@ PremiKeys is hardened according to **OWASP ASVS 5.0.0** and **OWASP Top 10:2025*
 - **Transactional Checkout & Race Condition Protection**:
   - `src/app/api/orders/create/route.ts` executes inventory deduction (`updateMany` with `stockQuantity >= quantity` and `.count === 0` rollback), promo code usage limits (`maxUses` and `maxUsesPerCustomer`), and duplicate payment receipt replay detection atomically inside `prisma.$transaction`.
 - **Database Row-Level Security (RLS)**:
-  - `prisma/rls_policies.sql` enables and forces PostgreSQL Row-Level Security (`ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY`) across all 22 tables.
+  - `prisma/rls_policies.sql` enables and forces PostgreSQL Row-Level Security (`ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY`) across all 22 tables, restricting public reads of `StoreSetting` to a non-secret key allowlist and blocking unauthenticated `User` inserts.
 
 ---
 
@@ -26,7 +26,7 @@ PremiKeys is hardened according to **OWASP ASVS 5.0.0** and **OWASP Top 10:2025*
 | Data Asset | In Transit | At Rest | Application-Layer Controls |
 | :--- | :--- | :--- | :--- |
 | Customer & Admin Passwords | TLS 1.2/1.3 (HTTPS + HSTS) | `bcrypt` salted hash | Never logged or returned in API responses |
-| Session Tokens & OAuth State | TLS 1.2/1.3 + `HttpOnly` Cookie | 256-bit random hex in PostgreSQL | Revoked on logout/password reset; 7-day / 30-day TTL |
+| Session Tokens & OAuth State | TLS 1.2/1.3 + `HttpOnly` Cookie | SHA-256 hash (`sha256:...`) of 256-bit token in PostgreSQL | Revoked on logout/password reset; 7-day / 30-day TTL |
 | Store API Keys (`StoreSetting`) | TLS 1.2/1.3 | PostgreSQL AES-256 volume encryption + RLS | Masked (`••••••••XXXX`) in `GET /api/admin/settings` |
 | Payment Proof Screenshots | TLS 1.2/1.3 | Private DB blob / non-public `/storage/screenshots` | Served exclusively via authenticated `/api/admin/screenshots/[filename]` or owner-verified `/api/orders/my-screenshot/[filename]` with `Cache-Control: private, no-store` |
 | Digital License Keys (`adminCustomerNote`) | TLS 1.2/1.3 | PostgreSQL AES-256 volume encryption + RLS | Stripped from summary endpoints (`/api/admin/stats`); guest orders isolated from unverified account claiming |
@@ -83,5 +83,5 @@ PremiKeys is hardened according to **OWASP ASVS 5.0.0** and **OWASP Top 10:2025*
    LIMIT 100;
    ```
 2. Inspect `OrderStatusHistory` and `RefundStatusHistory` for unauthorized status transitions.
-3. If an admin account is suspected of compromise, immediately set `isActive = false` and `mustChangePassword = true` on the `Admin` record and delete its `AdminSession` rows.
+3. If an admin account is suspected of compromise, immediately revoke its permissions (`permissions = ""`), set `mustChangePassword = true` on the `Admin` record, rotate its password or remove the account via `DELETE /api/admin/staff/[id]`, and delete its `AdminSession` rows.
 

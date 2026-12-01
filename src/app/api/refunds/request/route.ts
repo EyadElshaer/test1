@@ -18,7 +18,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const { orderNumber, reason, explanation, requestedAmount, verificationContact } = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    }
+    const { orderNumber, reason, explanation, requestedAmount, verificationContact } = body as {
+      orderNumber?: unknown;
+      reason?: unknown;
+      explanation?: unknown;
+      requestedAmount?: unknown;
+      verificationContact?: unknown;
+    };
 
     const cleanOrderNumber = sanitizeString(orderNumber, 30).toUpperCase();
     const cleanReason = sanitizeString(reason, 100);
@@ -35,6 +45,14 @@ export async function POST(req: Request) {
 
     if (!order) {
       return NextResponse.json({ error: "Order not found." }, { status: 404 });
+    }
+
+    // Disallow refund requests on already rejected or refunded orders
+    if (["REJECTED", "REFUND_REQUESTED", "REFUND_APPROVED", "REFUNDED"].includes(order.status)) {
+      return NextResponse.json(
+        { error: `Refund requests cannot be submitted for orders in status ${order.status}.` },
+        { status: 400 }
+      );
     }
 
     // Ownership Verification: Active account session owning the order, or matching phone/email contact
@@ -58,95 +76,110 @@ export async function POST(req: Request) {
       );
     }
 
-    // Check if there is already a pending or approved refund request
-    const existingActive = (order.refundRequests as any[]).find(
-      (r: any) => r.status === "PENDING" || r.status === "APPROVED" || r.status === "DONE"
-    );
+      let refundAmount = order.totalAmount;
+      if (requestedAmount !== undefined && requestedAmount !== null && requestedAmount !== "") {
+        const parsedAmount = Number(requestedAmount);
+        if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+          return NextResponse.json({ error: "Requested refund amount must be a positive number." }, { status: 400 });
+        }
+        refundAmount = parsedAmount;
+      }
 
-    if (existingActive) {
-      return NextResponse.json(
-        { error: `This order already has a refund request (${existingActive.refundNumber}) in status: ${existingActive.status}.` },
-        { status: 400 }
-      );
-    }
+      if (refundAmount > order.totalAmount) {
+        return NextResponse.json(
+          { error: "Requested refund amount cannot exceed the total order amount." },
+          { status: 400 }
+        );
+      }
 
-    const refundAmount = Number(requestedAmount) > 0 ? Number(requestedAmount) : order.totalAmount;
-    if (refundAmount > order.totalAmount) {
-      return NextResponse.json(
-        { error: "Requested refund amount cannot exceed the total order amount." },
-        { status: 400 }
-      );
-    }
+      const refundNumber = await generateUniqueRefundNumber();
 
-    const refundNumber = await generateUniqueRefundNumber();
-
-    const newRefund = await prisma.$transaction(async (tx: any) => {
-      const refund = await tx.refundRequest.create({
-        data: {
-          refundNumber,
-          orderId: order.id,
-          customerName: order.customerName,
-          customerPhone: order.customerPhone,
-          customerEmail: order.customerEmail,
-          reason: cleanReason,
-          explanation: cleanExplanation,
-          requestedAmount: refundAmount,
-          status: "PENDING",
-          statusHistory: {
-            create: {
-              fromStatus: "NONE",
-              toStatus: "PENDING",
-              changedBy: "CUSTOMER",
-              notes: `Refund requested by customer: ${cleanReason}`,
+        const newRefund = await prisma.$transaction(async (tx) => {
+          // Atomic inside-tx duplicate active refund check
+          const existingActive = await tx.refundRequest.findFirst({
+            where: {
+              orderId: order.id,
+              status: { in: ["PENDING", "APPROVED", "DONE"] },
             },
-          },
-        },
-      });
+            select: { refundNumber: true, status: true },
+          });
 
-      // Update Order status to REFUND_REQUESTED and record audit history
-      await tx.order.update({
-        where: { id: order.id },
-        data: {
-          status: "REFUND_REQUESTED",
-          statusHistory: {
-            create: {
-              fromStatus: order.status,
-              toStatus: "REFUND_REQUESTED",
-              changedBy: "CUSTOMER",
-              notes: `Refund requested (${refundNumber}): ${cleanReason} - ${cleanExplanation}`,
+          if (existingActive) {
+            throw new Error(
+              `BUSINESS_ERROR:This order already has a refund request (${existingActive.refundNumber}) in status: ${existingActive.status}.`
+            );
+          }
+
+          const refund = await tx.refundRequest.create({
+            data: {
+              refundNumber,
+              orderId: order.id,
+              customerName: order.customerName,
+              customerPhone: order.customerPhone,
+              customerEmail: order.customerEmail,
+              reason: cleanReason,
+              explanation: cleanExplanation,
+              requestedAmount: refundAmount,
+              status: "PENDING",
+              statusHistory: {
+                create: {
+                  fromStatus: "NONE",
+                  toStatus: "PENDING",
+                  changedBy: "CUSTOMER",
+                  notes: `Refund requested by customer: ${cleanReason}`,
+                },
+              },
             },
-          },
-        },
-      });
+          });
 
-      return refund;
-    });
+          // Update Order status to REFUND_REQUESTED and record audit history
+          await tx.order.update({
+            where: { id: order.id },
+            data: {
+              status: "REFUND_REQUESTED",
+              statusHistory: {
+                create: {
+                  fromStatus: order.status,
+                  toStatus: "REFUND_REQUESTED",
+                  changedBy: "CUSTOMER",
+                  notes: `Refund requested (${refundNumber}): ${cleanReason} - ${cleanExplanation}`,
+                },
+              },
+            },
+          });
 
-    // Dispatch Telegram alert to store admin
-    try {
-      await sendTelegramRefundAlert({
-        id: newRefund.id,
-        refundNumber: newRefund.refundNumber,
-        orderNumber: order.orderNumber,
-        customerName: newRefund.customerName,
-        customerPhone: newRefund.customerPhone,
-        customerEmail: newRefund.customerEmail,
-        requestedAmount: newRefund.requestedAmount,
-        currency: order.currency,
-        reason: newRefund.reason,
-        explanation: newRefund.explanation,
-      });
-    } catch (telegramErr) {
-      console.error("Telegram refund alert error:", telegramErr);
+          return refund;
+        });
+
+        // Dispatch Telegram alert to store admin
+        try {
+          await sendTelegramRefundAlert({
+            id: newRefund.id,
+            refundNumber: newRefund.refundNumber,
+            orderNumber: order.orderNumber,
+            customerName: newRefund.customerName,
+            customerPhone: newRefund.customerPhone,
+            customerEmail: newRefund.customerEmail,
+            requestedAmount: newRefund.requestedAmount,
+            currency: order.currency,
+            reason: newRefund.reason,
+            explanation: newRefund.explanation,
+          });
+        } catch (telegramErr) {
+          console.error("Telegram refund alert error:", telegramErr);
+        }
+
+        return NextResponse.json({
+          success: true,
+          refundNumber: newRefund.refundNumber,
+          message: "Refund request submitted successfully! Our support team will review your request.",
+        });
+      } catch (error: unknown) {
+        const errMsg = (error as { message?: string })?.message || "";
+        if (errMsg.startsWith("BUSINESS_ERROR:")) {
+          return NextResponse.json({ error: errMsg.replace("BUSINESS_ERROR:", "") }, { status: 400 });
+        }
+        console.error("Refund submission error:", error);
+        return NextResponse.json({ error: "Failed to submit refund request." }, { status: 500 });
+      }
     }
-
-    return NextResponse.json({
-      success: true,
-      refundNumber: newRefund.refundNumber,
-      message: "Refund request submitted successfully! Our support team will review your request.",
-    });
-  } catch (error) {
-    console.error("Refund submission error:", error);
-    return NextResponse.json({ error: "Failed to submit refund request." }, { status: 500 });
-  }
-}

@@ -53,27 +53,31 @@ export async function GET(
     }
 
     // 2. Fallback to local storage on disk if present
-    const filePath = path.join(process.cwd(), "storage", "screenshots", safeFilename);
-    if (fs.existsSync(filePath)) {
-      const fileBuffer = fs.readFileSync(filePath);
-      const ext = path.extname(safeFilename).toLowerCase();
-      const contentType =
-        ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+      try {
+        const filePath = path.join(process.cwd(), "storage", "screenshots", safeFilename);
+        if (fs.existsSync(filePath)) {
+          const fileBuffer = fs.readFileSync(filePath);
+          const ext = path.extname(safeFilename).toLowerCase();
+          const contentType =
+            ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
 
-      return new NextResponse(new Uint8Array(fileBuffer), {
-        headers: {
-          "Content-Type": contentType,
-          "Cache-Control": "private, no-cache, no-store, must-revalidate",
-          "Pragma": "no-cache",
-          "X-Content-Type-Options": "nosniff",
-        },
-      });
+          return new NextResponse(new Uint8Array(fileBuffer), {
+            headers: {
+              "Content-Type": contentType,
+              "Cache-Control": "private, no-cache, no-store, must-revalidate",
+              "Pragma": "no-cache",
+              "X-Content-Type-Options": "nosniff",
+            },
+          });
+        }
+      } catch {
+        // Ignore filesystem errors in read-only/Workers runtimes
+      }
+
+      return new NextResponse("Screenshot not found.", { status: 404 });
+    } catch (error) {
+      console.error("Error reading screenshot:", error);
+      return new NextResponse("Internal server error", { status: 500 });
     }
-
-    return new NextResponse("Screenshot not found.", { status: 404 });
-  } catch (error) {
-    console.error("Error reading screenshot:", error);
-    return new NextResponse("Internal server error", { status: 500 });
   }
-}
 

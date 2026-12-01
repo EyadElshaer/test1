@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { COUNTRY_CODES, findCountryByCode } from "@/lib/countryCodes";
+import { findCountryByCode } from "@/lib/countryCodes";
+import { getClientIp } from "@/lib/security";
 
 export const dynamic = "force-dynamic";
 
@@ -14,11 +15,8 @@ export async function GET(req: Request) {
       h.get("x-country-code") ||
       "";
 
-    const clientIp =
-      h.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      h.get("x-real-ip") ||
-      h.get("cf-connecting-ip") ||
-      "127.0.0.1";
+    // Validate client IP extraction via trusted helper without exposing raw IP publicly
+    getClientIp(req);
 
     let detectedCode = headerCountry.trim().toUpperCase();
 
@@ -35,7 +33,6 @@ export async function GET(req: Request) {
       countryName: matchedCountry.name,
       dialCode: matchedCountry.dialCode,
       flag: matchedCountry.flag,
-      ip: clientIp,
     });
   } catch (error) {
     console.error("Geo detection error:", error);

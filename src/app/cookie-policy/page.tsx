@@ -3,8 +3,9 @@ import Link from "next/link";
 import { Cookie, ShieldCheck, CheckCircle2, ArrowLeft } from "lucide-react";
 
 export const metadata = {
-  title: "Cookie Policy | PremiKeys",
+  title: "Cookie Policy",
   description: "Learn how PremiKeys uses cookies to keep your account securely signed in and optimize your checkout experience.",
+  alternates: { canonical: "/cookie-policy" },
 };
 
 export default function CookiePolicyPage() {
