@@ -121,97 +121,81 @@ export default function AdminCustomersPage() {
     }
   };
 
-    const fetchCustomers = async (showLoading = true, targetPage = page) => {
-      if (showLoading) setLoading(true);
-      setLoadError("");
-      try {
-        const res = await fetch("/api/admin/customers");
-        const params = new URLSearchParams();
-        params.set("page", String(targetPage));
-        params.set("limit", "50");
-        if (search.trim()) params.set("search", search.trim());
-        const res = await fetch(`/api/admin/customers?${params.toString()}`);
-        const data = await res.json();
-        if (data.success) {
-          setCustomers(data.customers || []);
-          // If a customer was currently selected, refresh their data from the updated list
-          if (selectedCustomer) {
-            const fresh = (data.customers || []).find((c: any) => c.id === selectedCustomer.id);
-            if (fresh) setSelectedCustomer(fresh);
-          }
-          if (!res.ok || !data.success) {
-            throw new Error(data.error || "Failed to load customers.");
-          }
-        } catch (err) {
-          setCustomers(data.customers || []);
-          setTotalPages(data.pagination?.totalPages || 1);
-          setTotalCustomersCount(data.pagination?.total ?? (data.customers?.length || 0));
-          if (selectedCustomer) {
-            const fresh = (data.customers || []).find((c: any) => c.id === selectedCustomer.id);
-            if (fresh) setSelectedCustomer(fresh);
-          }
-        } catch (err: any) {
-          console.error("Failed to load customers:", err);
-          setLoadError(err?.message || "Failed to load customer accounts.");
-        } finally {
-          if (showLoading) setLoading(false);
-        }
-      };
+  const fetchCustomers = async (showLoading = true, targetPage = page) => {
+    if (showLoading) setLoading(true);
+    setLoadError("");
+    try {
+      const params = new URLSearchParams();
+      params.set("page", String(targetPage));
+      params.set("limit", "50");
+      if (search.trim()) params.set("search", search.trim());
+      const res = await fetch(`/api/admin/customers?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || "Failed to load customers.");
+      }
+      setCustomers(data.customers || []);
+      setTotalPages(data.pagination?.totalPages || 1);
+      setTotalCustomersCount(data.pagination?.total ?? (data.customers?.length || 0));
+      if (selectedCustomer) {
+        const fresh = (data.customers || []).find((c: any) => c.id === selectedCustomer.id);
+        if (fresh) setSelectedCustomer(fresh);
+      }
+    } catch (err: any) {
+      console.error("Failed to load customers:", err);
+      setLoadError(err?.message || "Failed to load customer accounts.");
+    } finally {
+      if (showLoading) setLoading(false);
+    }
+  };
 
-      useEffect(() => {
-        fetchCustomers(true);
-      }, []);
-      fetchCustomers(true, page);
-    }, [page]);
+  useEffect(() => {
+    fetchCustomers(true, page);
+  }, [page]);
 
-    const handleSearchSubmit = (e: React.FormEvent) => {
-      e.preventDefault();
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (page !== 1) {
       setPage(1);
+    } else {
       fetchCustomers(true, 1);
-    };
+    }
+  };
 
-    const handleCopy = (text: string, id: string) => {
-      navigator.clipboard.writeText(text);
+  const handleCopy = async (text: string, id: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
       setCopiedText(id);
       setTimeout(() => setCopiedText(null), 2000);
-      const handleCopy = async (text: string, id: string) => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setCopiedText(id);
-          setTimeout(() => setCopiedText(null), 2000);
-        } catch {
-          setCopiedText(null);
-        }
-      };
+    } catch {
+      setCopiedText(null);
+    }
+  };
 
-      const generateRandomPassword = () => {
-        const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%&*";
-        const randomBytes = new Uint8Array(10);
-        crypto.getRandomValues(randomBytes);
-        let pwd = "PK#";
-        for (let i = 0; i < 7; i++) {
-          pwd += chars.charAt(Math.floor(Math.random() * chars.length));
-          for (let i = 0; i < randomBytes.length; i++) {
-            pwd += chars.charAt(randomBytes[i] % chars.length);
-          }
-          setNewPassword(pwd);
-          setShowPasswordText(true);
-          setPasswordError("");
-        };
+  const generateRandomPassword = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%&*";
+    const randomBytes = new Uint8Array(10);
+    crypto.getRandomValues(randomBytes);
+    let pwd = "PK#";
+    for (let i = 0; i < randomBytes.length; i++) {
+      pwd += chars.charAt(randomBytes[i] % chars.length);
+    }
+    setNewPassword(pwd);
+    setShowPasswordText(true);
+    setPasswordError("");
+  };
 
-        const handlePasswordSubmit = async (e: React.FormEvent) => {
-          e.preventDefault();
-          if (!customerToChangePassword) return;
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customerToChangePassword) return;
 
-          setPasswordError("");
-          setPasswordSuccess("");
+    setPasswordError("");
+    setPasswordSuccess("");
 
-          if (!newPassword || newPassword.length < 6) {
-            setPasswordError("Password must be at least 6 characters long.");
-            if (!newPassword || newPassword.length < 8) {
-              setPasswordError("Password must be at least 8 characters long.");
-              return;
-            }
+    if (!newPassword || newPassword.length < 8) {
+      setPasswordError("Password must be at least 8 characters long.");
+      return;
+    }
 
             setPasswordSubmitting(true);
             try {
@@ -384,8 +368,29 @@ export default function AdminCustomersPage() {
                 <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
                   <span className="text-xs text-slate-400">
                     Showing <strong className="text-cyan-400 font-mono">{filteredCustomers.length}</strong> of{" "}
-                    <span className="font-mono">{customers.length}</span> customer accounts
+                    <span className="font-mono">{totalCustomersCount || customers.length}</span> customer accounts (Page {page}/{totalPages})
                   </span>
+
+                  {totalPages > 1 && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={page <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold btn-secondary disabled:opacity-40"
+                      >
+                        Prev
+                      </button>
+                      <button
+                        type="button"
+                        disabled={page >= totalPages}
+                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                        className="px-2.5 py-1 rounded-lg text-xs font-semibold btn-secondary disabled:opacity-40"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -398,11 +403,9 @@ export default function AdminCustomersPage() {
                 </div>
               </div>
 
-              {/* Customer List / Table */}
-              {loading ? (
-                {
-                  loadError?(
-        <div className = "glass-card rounded-3xl p-8 text-center border border-red-500/30 space-y-3" >
+      {/* Customer List / Table */}
+      {loadError ? (
+        <div className="glass-card rounded-3xl p-8 text-center border border-red-500/30 space-y-3">
           <AlertCircle className="w-8 h-8 text-red-400 mx-auto" />
           <p className="text-xs text-red-300">{loadError}</p>
           <button
@@ -413,11 +416,11 @@ export default function AdminCustomersPage() {
             Retry
           </button>
         </div>
-          ) : loading ? (
-            <div className="py-20 text-center text-slate-400 text-xs font-mono">
-              Loading customer accounts and account data...
-            </div>
-          ) : filteredCustomers.length === 0 ? (
+      ) : loading ? (
+        <div className="py-20 text-center text-slate-400 text-xs font-mono">
+          Loading customer accounts and account data...
+        </div>
+      ) : filteredCustomers.length === 0 ? (
             <div className="glass-card rounded-3xl p-12 text-center border border-white/10 space-y-3">
               <Users className="w-10 h-10 text-slate-500 mx-auto" />
               <h3 className="text-base font-bold text-white">No Customers Found</h3>

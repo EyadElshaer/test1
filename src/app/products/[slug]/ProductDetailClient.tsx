@@ -467,17 +467,19 @@ export default function ProductDetailClient({ product }: { product: any }) {
 
           {/* Content Tabs (Overview, Activation, Specs) */}
           <div className="space-y-4 pt-4">
-              <div role="tablist" aria-label="Product details tabs" className="flex border-b border-white/10 text-xs font-bold gap-2 overflow-x-auto scrollbar-none">
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-overview"
-                  aria-selected={activeTab === "overview"}
-                  aria-controls="panel-overview"
-                  onClick={() => setActiveTab("overview")}
-                        ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
-                        : "text-slate-400 hover:text-white"
-                      }`}
+            <div role="tablist" aria-label="Product details tabs" className="flex border-b border-white/10 text-xs font-bold gap-2 overflow-x-auto scrollbar-none">
+              <button
+                type="button"
+                role="tab"
+                id="tab-overview"
+                aria-selected={activeTab === "overview"}
+                aria-controls="panel-overview"
+                onClick={() => setActiveTab("overview")}
+                className={`pb-3 px-4 transition-colors relative whitespace-nowrap ${
+                  activeTab === "overview"
+                    ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
+                    : "text-slate-400 hover:text-white"
+                }`}
               >
                 Overview & Details
               </button>
@@ -488,23 +490,26 @@ export default function ProductDetailClient({ product }: { product: any }) {
                 aria-selected={activeTab === "activation"}
                 aria-controls="panel-activation"
                 onClick={() => setActiveTab("activation")}
-                className = {`pb-3 px-4 transition-colors relative whitespace-nowrap ${activeTab === "activation"
-                      ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
-                      : "text-slate-400 hover:text-white"
-                    }`}
-                >
-                  Activation Guide
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="tab-specs"
-                  aria-selected={activeTab === "specs"}
-                  aria-controls="panel-specs"
-                  onClick={() => setActiveTab("specs")}
-                        ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
-                        : "text-slate-400 hover:text-white"
-                      }`}
+                className={`pb-3 px-4 transition-colors relative whitespace-nowrap ${
+                  activeTab === "activation"
+                    ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Activation Guide
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-specs"
+                aria-selected={activeTab === "specs"}
+                aria-controls="panel-specs"
+                onClick={() => setActiveTab("specs")}
+                className={`pb-3 px-4 transition-colors relative whitespace-nowrap ${
+                  activeTab === "specs"
+                    ? "text-cyan-400 after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-cyan-400"
+                    : "text-slate-400 hover:text-white"
+                }`}
               >
                 Specifications
               </button>

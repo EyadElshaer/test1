@@ -71,29 +71,31 @@ export default function CartDrawer() {
 
   return (
     <div
-          }`}
+      className={`fixed inset-0 z-50 overflow-hidden transition-all duration-300 ${
+        isCartOpen ? "pointer-events-auto" : "pointer-events-none invisible"
+      }`}
       aria-hidden={!isCartOpen}
     >
       {/* Backdrop with smooth opacity transition */}
       <div
         onClick={() => setIsCartOpen(false)}
-        className={`absolute inset-0 bg-black /80 backdrop - blur - sm transition - opacity duration - 300 ease - out ${
-    isCartOpen ? "opacity-100" : "opacity-0"
-  } `}
+        className={`absolute inset-0 bg-black/80 backdrop-blur-sm transition-opacity duration-300 ease-out ${
+          isCartOpen ? "opacity-100" : "opacity-0"
+        }`}
       />
 
       {/* Drawer Panel with hardware-accelerated slide-in */}
       <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-10">
         <div
-    role = "dialog"
-    aria - modal="true"
-    aria - label="Shopping Cart"
-    className = {`w-screen max-w-full sm:max-w-md bg-[#0a0f24] border-l border-white/10 text-white flex flex-col shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] transform-gpu ${isCartOpen ? "translate-x-0" : "translate-x-full"
-      }`
-  }
+          role="dialog"
+          aria-modal="true"
+          aria-label="Shopping Cart"
+          className={`w-screen max-w-full sm:max-w-md bg-[#0a0f24] border-l border-white/10 text-white flex flex-col shadow-2xl transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] transform-gpu ${
+            isCartOpen ? "translate-x-0" : "translate-x-full"
+          }`}
         >
-    {/* Header */ }
-    < div className = "p-4 sm:p-5 border-b border-white/10 flex items-center justify-between" >
+          {/* Header */}
+          <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <div className="p-2 rounded-xl bg-blue-500/15 border border-blue-500/30 text-cyan-400">
                 <ShoppingBag className="w-5 h-5" />

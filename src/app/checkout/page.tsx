@@ -84,9 +84,6 @@ export default function CheckoutPage() {
   // Idempotency & Duplicate Submit Protection
   const submittingRef = useRef(false);
   const idempotencyKeyRef = useRef<string>("");
-  if (!idempotencyKeyRef.current && typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    idempotencyKeyRef.current = crypto.randomUUID();
-  }
 
   // Status & Error
   const [errorMessage, setErrorMessage] = useState("");
