@@ -51,7 +51,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ valid: false, message: "This promo code has reached its maximum global usage limit." }, { status: 400 });
     }
 
-    const orderSubtotal = Number(subtotal) || 0;
+    const rawSubtotal = Number(subtotal);
+    const orderSubtotal = Number.isFinite(rawSubtotal) && rawSubtotal > 0 ? rawSubtotal : 0;
     if (promo.minSubtotal && orderSubtotal < promo.minSubtotal) {
       return NextResponse.json({
         valid: false,

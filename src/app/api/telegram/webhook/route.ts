@@ -4,9 +4,17 @@ import {
   verifyTelegramWebhookSecret,
   handleTelegramCallbackQuery,
 } from "@/lib/telegram";
+import { getClientIp } from "@/lib/security";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    const rateCheck = checkRateLimit(`tg_webhook_${ip}`, 120, 60 * 1000);
+    if (!rateCheck.allowed) {
+      return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+    }
+
     const config = await getTelegramConfig();
     if (!config.botToken) {
       return NextResponse.json({ error: "Telegram bot not configured." }, { status: 400 });
@@ -34,9 +42,5 @@ export async function POST(req: Request) {
 }
 
 export async function GET() {
-  return NextResponse.json({
-    status: "online",
-    service: "PremiKeys Telegram Webhook Gateway",
-    timestamp: new Date().toISOString(),
-  });
+  return NextResponse.json({ status: "online" });
 }

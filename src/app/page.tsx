@@ -1,20 +1,16 @@
 import Link from "next/link";
-import Image from "next/image";
 import prisma from "@/lib/prisma";
+import { safeJsonLd } from "@/lib/sanitizer";
 import ProductCard from "@/components/ProductCard";
 import {
   ShieldCheck,
   Zap,
   ArrowRight,
   Flame,
-  CheckCircle,
-  HelpCircle,
   Sparkles,
   Cpu,
-  Layers,
   KeyRound,
   Lock,
-  Check,
 } from "lucide-react";
 
 // Ensure page always fetches the latest live products from PostgreSQL without stale cache
@@ -22,7 +18,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export default async function HomePage() {
-  // Fetch published products & store settings in parallel
+  // Fetch published products & strictly designated public storefront settings in parallel
   const [allProducts, settingsRecords] = await Promise.all([
     prisma.product.findMany({
       where: {
@@ -36,7 +32,14 @@ export default async function HomePage() {
         attributeValues: true,
       },
     }),
-    prisma.storeSetting.findMany(),
+    prisma.storeSetting.findMany({
+      where: {
+        key: {
+          in: ["hero_heading", "hero_subheading", "store_name", "contact_email"],
+        },
+      },
+      select: { key: true, value: true },
+    }),
   ]);
 
   // Separate into featured and regular products
@@ -82,26 +85,36 @@ export default async function HomePage() {
     <div className="space-y-20 sm:space-y-24 pb-16">
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(organizationJsonLd) }}
       />
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
+        dangerouslySetInnerHTML={{ __html: safeJsonLd(websiteJsonLd) }}
       />
-      {/* HERO SECTION - Refined, clean, centered, no product card on the right */}
-      <section className="relative min-h-[70vh] sm:min-h-[75vh] flex items-center justify-center overflow-hidden px-4 sm:px-6 lg:px-8 pt-6 pb-12">
-        {/* Ambient Subtle Glow - Lightweight on GPU */}
-        <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] sm:w-[700px] h-[300px] bg-gradient-to-tr from-blue-600/15 via-cyan-500/10 to-indigo-600/10 blur-[100px] rounded-full pointer-events-none" />
 
-        <div className="max-w-5xl mx-auto w-full text-center relative z-10 space-y-5 sm:space-y-8">
+      {/* HERO SECTION */}
+      <section className="relative min-h-[70vh] sm:min-h-[76vh] flex items-center justify-center overflow-hidden px-4 sm:px-6 lg:px-8 pt-8 pb-14">
+        {/* Subtle Architectural Grid & Ambient Glow - Lightweight on GPU */}
+        <div className="absolute inset-0 hero-grid-bg pointer-events-none" aria-hidden="true" />
+        <div
+          className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] sm:w-[740px] h-[320px] bg-gradient-to-tr from-blue-600/18 via-cyan-500/12 to-indigo-600/12 blur-[100px] rounded-full pointer-events-none"
+          aria-hidden="true"
+        />
+
+        <div className="max-w-5xl mx-auto w-full text-center relative z-10 space-y-6 sm:space-y-8">
           {/* Trust Badge */}
-          <div className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold bg-blue-500/10 text-cyan-300 border border-blue-500/30 backdrop-blur-md shadow-sm">
+          <div className="animate-rise inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold bg-blue-500/10 text-cyan-200 border border-cyan-400/25 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
             <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span className="line-clamp-1 sm:line-clamp-none">Official PremiKeys Storefront • Verified Digital Licenses</span>
+            <span className="line-clamp-1 sm:line-clamp-none">
+              Official PremiKeys Storefront • Verified Digital Licenses
+            </span>
           </div>
 
           {/* Premium Headline */}
-          <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black text-white tracking-tight leading-[1.1] sm:leading-[1.08]">
+          <h1
+            className="animate-rise text-4xl sm:text-6xl lg:text-[4.25rem] font-extrabold text-white tracking-[-0.03em] leading-[1.08]"
+            style={{ animationDelay: "50ms" }}
+          >
             {customHeading ? (
               customHeading
             ) : (
@@ -115,46 +128,67 @@ export default async function HomePage() {
           </h1>
 
           {/* Subtitle */}
-          <p className="text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed">
+          <p
+            className="animate-rise text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed"
+            style={{ animationDelay: "100ms" }}
+          >
             {customSubheading ||
               "Upgrade your PC with 100% authentic activation keys for Windows 11, Microsoft Office, and digital subscriptions. Fast manual transfer verification and reliable order tracking."}
           </p>
 
           {/* Primary CTAs */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
+          <div
+            className="animate-rise flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-2"
+            style={{ animationDelay: "140ms" }}
+          >
             <Link
               href="/products"
-              className="w-full sm:w-auto px-9 py-4 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-blue-600 via-cyan-500 to-blue-600 hover:from-blue-500 hover:to-cyan-400 shadow-xl shadow-blue-500/25 flex items-center justify-center gap-2 transition-all transform hover:-translate-y-0.5"
+              className="group w-full sm:w-auto px-8 py-4 rounded-2xl font-bold text-sm text-white btn-primary flex items-center justify-center gap-2"
             >
-              <Zap className="w-4 h-4 fill-current" />
+              <Zap className="w-4 h-4 fill-current shrink-0" />
               <span>Explore All Products</span>
-              <ArrowRight className="w-4 h-4 ml-1" />
+              <ArrowRight className="w-4 h-4 ml-0.5 transition-transform duration-200 group-hover:translate-x-0.5" />
             </Link>
 
             <Link
               href="/my-orders"
-              className="w-full sm:w-auto px-8 py-4 rounded-2xl font-semibold text-sm text-slate-200 btn-secondary flex items-center justify-center gap-2 transition-all"
+              className="w-full sm:w-auto px-8 py-4 rounded-2xl font-semibold text-sm text-slate-200 btn-secondary flex items-center justify-center gap-2"
             >
               <span>Track Your Order</span>
             </Link>
           </div>
 
           {/* Value Highlights Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 pt-8 border-t border-white/10 max-w-3xl mx-auto text-left">
-            <div className="p-3 sm:p-4 rounded-xl bg-white/[0.02] border border-white/5">
-              <div className="text-lg font-black text-white">100%</div>
+          <div
+            className="animate-rise grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 pt-8 border-t border-white/10 max-w-3xl mx-auto text-left"
+            style={{ animationDelay: "190ms" }}
+          >
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color] duration-200 hover:border-cyan-400/25 hover:bg-white/[0.04]">
+              <div className="flex items-center justify-between mb-1">
+                <div className="text-lg font-extrabold text-white tabular-nums">100%</div>
+                <ShieldCheck className="w-4 h-4 text-blue-400/80" aria-hidden="true" />
+              </div>
               <div className="text-xs text-slate-400">Genuine Licenses</div>
             </div>
-            <div className="p-3 sm:p-4 rounded-xl bg-white/[0.02] border border-white/5">
-              <div className="text-lg font-black text-cyan-400">Fast</div>
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color] duration-200 hover:border-cyan-400/25 hover:bg-white/[0.04]">
+              <div className="flex items-center justify-between mb-1">
+                <div className="text-lg font-extrabold text-cyan-400">Fast</div>
+                <Zap className="w-4 h-4 text-cyan-400/80" aria-hidden="true" />
+              </div>
               <div className="text-xs text-slate-400">Manual Verification</div>
             </div>
-            <div className="p-3 sm:p-4 rounded-xl bg-white/[0.02] border border-white/5">
-              <div className="text-lg font-black text-emerald-400">Verified</div>
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color] duration-200 hover:border-emerald-400/25 hover:bg-white/[0.04]">
+              <div className="flex items-center justify-between mb-1">
+                <div className="text-lg font-extrabold text-emerald-400">Verified</div>
+                <KeyRound className="w-4 h-4 text-emerald-400/80" aria-hidden="true" />
+              </div>
               <div className="text-xs text-slate-400">Key Release</div>
             </div>
-            <div className="p-3 sm:p-4 rounded-xl bg-white/[0.02] border border-white/5">
-              <div className="text-lg font-black text-rose-400">0 Hidden</div>
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color] duration-200 hover:border-rose-400/25 hover:bg-white/[0.04]">
+              <div className="flex items-center justify-between mb-1">
+                <div className="text-lg font-extrabold text-rose-400 tabular-nums">0 Hidden</div>
+                <Lock className="w-4 h-4 text-rose-400/80" aria-hidden="true" />
+              </div>
               <div className="text-xs text-slate-400">Extra Fees</div>
             </div>
           </div>
@@ -170,16 +204,16 @@ export default async function HomePage() {
                 <Flame className="w-4 h-4 fill-current" />
                 <span>Featured Licenses</span>
               </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-1">
                 Top Rated &amp; Recommended
               </h2>
             </div>
             <Link
               href="/products"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 transition-all"
+              className="group inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 transition-[background-color,border-color,color,transform] duration-200 active:scale-[0.97]"
             >
               <span>See All Products</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
             </Link>
           </div>
 
@@ -214,16 +248,16 @@ export default async function HomePage() {
               <Cpu className="w-4 h-4" />
               <span>Available Products</span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-1">
               Genuine Software Catalog
             </h2>
           </div>
           <Link
             href="/products"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 transition-all"
+            className="group inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 transition-[background-color,border-color,color,transform] duration-200 active:scale-[0.97]"
           >
             <span>See All Products</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
           </Link>
         </div>
 
@@ -261,34 +295,34 @@ export default async function HomePage() {
         <div className="mt-12 text-center">
           <Link
             href="/products"
-            className="inline-flex items-center gap-2.5 px-8 py-3.5 rounded-2xl text-sm font-bold text-white bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 shadow-lg shadow-blue-500/20 transition-all transform hover:-translate-y-0.5"
+            className="group inline-flex items-center gap-2.5 px-8 py-3.5 rounded-2xl text-sm font-bold text-white btn-primary"
           >
             <span>See All Products</span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
           </Link>
         </div>
       </section>
 
       {/* HOW ORDERING & MANUAL PAYMENT WORKS */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="glass-panel rounded-3xl p-8 sm:p-12 relative overflow-hidden border border-blue-500/20">
+        <div className="glass-panel rounded-3xl p-7 sm:p-12 relative overflow-hidden border border-blue-500/20">
           <div className="max-w-2xl mb-10">
             <span className="text-xs font-bold text-cyan-400 uppercase tracking-widest">
               Simple 4-Step Process
             </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-white mt-1">
+            <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight mt-1.5">
               How Ordering &amp; Manual Payment Works
             </h2>
-            <p className="text-sm text-slate-300 mt-2">
+            <p className="text-sm text-slate-300 mt-2.5 leading-relaxed">
               We operate on verified manual payment transfers (InstaPay, Vodafone Cash, Bank Wire). Every order is verified by our team before software key release.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-6 relative">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-5 sm:gap-6 relative">
             {/* Step 1 */}
-            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/5 space-y-3 relative group hover:border-cyan-400/30 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-lg">
-                1
+            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] space-y-3 relative group hover:border-cyan-400/35 hover:bg-white/[0.05] transition-[border-color,background-color,transform] duration-200">
+              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-base tabular-nums">
+                01
               </div>
               <h3 className="font-bold text-white text-base">Select Software License</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
@@ -297,9 +331,9 @@ export default async function HomePage() {
             </div>
 
             {/* Step 2 */}
-            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/5 space-y-3 relative group hover:border-cyan-400/30 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-lg">
-                2
+            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] space-y-3 relative group hover:border-cyan-400/35 hover:bg-white/[0.05] transition-[border-color,background-color,transform] duration-200">
+              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-base tabular-nums">
+                02
               </div>
               <h3 className="font-bold text-white text-base">Transfer Total Amount</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
@@ -308,9 +342,9 @@ export default async function HomePage() {
             </div>
 
             {/* Step 3 */}
-            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/5 space-y-3 relative group hover:border-cyan-400/30 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-lg">
-                3
+            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] space-y-3 relative group hover:border-cyan-400/35 hover:bg-white/[0.05] transition-[border-color,background-color,transform] duration-200">
+              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-base tabular-nums">
+                03
               </div>
               <h3 className="font-bold text-white text-base">Upload Receipt Proof</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
@@ -319,13 +353,13 @@ export default async function HomePage() {
             </div>
 
             {/* Step 4 */}
-            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/5 space-y-3 relative group hover:border-cyan-400/30 transition-all">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 font-mono font-bold flex items-center justify-center border border-emerald-500/30 text-lg">
-                4
+            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] space-y-3 relative group hover:border-emerald-400/35 hover:bg-white/[0.05] transition-[border-color,background-color,transform] duration-200">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 font-mono font-bold flex items-center justify-center border border-emerald-500/30 text-base tabular-nums">
+                04
               </div>
               <h3 className="font-bold text-white text-base">Verified Key Release</h3>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Our team reviews your payment and unlocks your genuine license key in your My Orders tracking portal!
+                Our team reviews your payment and unlocks your genuine license key in your My Orders tracking portal.
               </p>
             </div>
           </div>
@@ -334,9 +368,9 @@ export default async function HomePage() {
 
       {/* FINAL CALL TO ACTION */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="relative rounded-3xl overflow-hidden bg-gradient-to-r from-blue-900/40 via-[#0a102b] to-indigo-950/40 border border-blue-500/30 p-8 sm:p-14 text-center space-y-6 shadow-2xl">
+        <div className="relative rounded-3xl overflow-hidden bg-gradient-to-r from-blue-900/40 via-[#0a102b] to-indigo-950/40 border border-blue-500/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_25px_50px_-12px_rgba(0,0,0,0.6)] p-8 sm:p-14 text-center space-y-6">
           <div className="max-w-2xl mx-auto space-y-3">
-            <h2 className="text-3xl sm:text-5xl font-black text-white">
+            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
               Ready to Activate Genuine Software?
             </h2>
             <p className="text-slate-300 text-sm sm:text-base leading-relaxed">
@@ -347,13 +381,14 @@ export default async function HomePage() {
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
             <Link
               href="/products"
-              className="w-full sm:w-auto px-9 py-4 rounded-2xl font-bold text-sm text-white bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 shadow-xl shadow-blue-500/25 transition-all"
+              className="group w-full sm:w-auto px-9 py-4 rounded-2xl font-bold text-sm text-white btn-primary inline-flex items-center justify-center gap-2"
             >
-              See All Products
+              <span>See All Products</span>
+              <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
             </Link>
             <Link
               href="/faq"
-              className="w-full sm:w-auto px-8 py-4 rounded-2xl font-semibold text-sm text-slate-300 btn-secondary transition-all"
+              className="w-full sm:w-auto px-8 py-4 rounded-2xl font-semibold text-sm text-slate-300 btn-secondary"
             >
               Frequently Asked Questions
             </Link>

@@ -87,24 +87,20 @@ function AuthForm() {
       .catch(() => {});
   }, []);
 
-  // Handle Google OAuth query parameter errors
+  // Handle Google OAuth query parameter errors via strict allowlist (prevents URL content spoofing & internal info disclosure)
   useEffect(() => {
-    if (authError) {
-      if (authError === "google_not_configured") {
-        setErrorMessage(
-          "Google Sign-In is not configured yet. Please add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to your .env file."
-        );
-      } else if (authError === "google_cancelled") {
-        setErrorMessage("Google Sign-In was cancelled.");
-      } else if (authError === "invalid_state") {
-        setErrorMessage("Sign-in session expired. Please click 'Continue with Google' again.");
-      } else {
-        setErrorMessage(
-          decodeURIComponent(authError).replace(/_/g, " ") ||
-            "Failed to sign in with Google. Please try again."
-        );
-      }
-    }
+    if (!authError) return;
+    const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+      google_not_configured: "Google Sign-In is currently unavailable. Please sign in with your email or phone.",
+      google_cancelled: "Google Sign-In was cancelled.",
+      invalid_state: "Sign-in session expired. Please click 'Continue with Google' again.",
+      google_auth_failed: "Google Sign-In could not be completed. Please try again.",
+      missing_code: "Google Sign-In was interrupted. Please try again.",
+      email_not_verified: "Your Google account email must be verified to sign in.",
+    };
+    setErrorMessage(
+      OAUTH_ERROR_MESSAGES[authError] || "Failed to sign in with Google. Please try again."
+    );
   }, [authError]);
 
   // Lockout countdown timer
