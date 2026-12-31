@@ -27,27 +27,33 @@ export default async function HomePage() {
   let settingsRecords: Array<{ key: string; value: string }> = [];
 
   try {
-    [allProducts, settingsRecords] = await Promise.all([
-      prisma.product.findMany({
-        where: {
-          isPublished: true,
-          isArchived: false,
-        },
-        orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
-        include: {
-          category: { select: { name: true, slug: true } },
-          images: { orderBy: { displayOrder: "asc" } },
-          attributeValues: true,
-        },
-      }),
-      prisma.storeSetting.findMany({
-        where: {
-          key: {
-            in: ["hero_heading", "hero_subheading", "store_name", "contact_email"],
+    const dbTimeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Database query timed out")), 5000)
+    );
+    [allProducts, settingsRecords] = await Promise.race([
+      Promise.all([
+        prisma.product.findMany({
+          where: {
+            isPublished: true,
+            isArchived: false,
           },
-        },
-        select: { key: true, value: true },
-      }),
+          orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
+          include: {
+            category: { select: { name: true, slug: true } },
+            images: { orderBy: { displayOrder: "asc" } },
+            attributeValues: true,
+          },
+        }),
+        prisma.storeSetting.findMany({
+          where: {
+            key: {
+              in: ["hero_heading", "hero_subheading", "store_name", "contact_email"],
+            },
+          },
+          select: { key: true, value: true },
+        }),
+      ]),
+      dbTimeout,
     ]);
   } catch (err) {
     console.error("Failed to load homepage catalog from database:", err);
