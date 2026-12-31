@@ -4,13 +4,12 @@ import { safeJsonLd } from "@/lib/sanitizer";
 import ProductCard from "@/components/ProductCard";
 import {
   ShieldCheck,
-  Zap,
   ArrowRight,
-  Flame,
-  Sparkles,
-  Cpu,
+  CheckCircle2,
   KeyRound,
-  Lock,
+  Receipt,
+  CreditCard,
+  MonitorCheck,
 } from "lucide-react";
 
 // Ensure page always fetches the latest live products from PostgreSQL without stale cache
@@ -18,36 +17,44 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export default async function HomePage() {
-  // Fetch published products & strictly designated public storefront settings in parallel
-  const [allProducts, settingsRecords] = await Promise.all([
-    prisma.product.findMany({
-      where: {
-        isPublished: true,
-        isArchived: false,
-      },
-      orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
-      include: {
-        category: { select: { name: true, slug: true } },
-        images: { orderBy: { displayOrder: "asc" } },
-        attributeValues: true,
-      },
-    }),
-    prisma.storeSetting.findMany({
-      where: {
-        key: {
-          in: ["hero_heading", "hero_subheading", "store_name", "contact_email"],
-        },
-      },
-      select: { key: true, value: true },
-    }),
-  ]);
+  let allProducts: Awaited<ReturnType<typeof prisma.product.findMany<{
+    include: {
+      category: { select: { name: true; slug: true } };
+      images: true;
+      attributeValues: true;
+    };
+  }>>> = [];
+  let settingsRecords: Array<{ key: string; value: string }> = [];
 
-  // Separate into featured and regular products
+  try {
+    [allProducts, settingsRecords] = await Promise.all([
+      prisma.product.findMany({
+        where: {
+          isPublished: true,
+          isArchived: false,
+        },
+        orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
+        include: {
+          category: { select: { name: true, slug: true } },
+          images: { orderBy: { displayOrder: "asc" } },
+          attributeValues: true,
+        },
+      }),
+      prisma.storeSetting.findMany({
+        where: {
+          key: {
+            in: ["hero_heading", "hero_subheading", "store_name", "contact_email"],
+          },
+        },
+        select: { key: true, value: true },
+      }),
+    ]);
+  } catch (err) {
+    console.error("Failed to load homepage catalog from database:", err);
+  }
+
   const featuredProducts = allProducts.filter((p) => p.isFeatured);
   const regularProducts = allProducts.filter((p) => !p.isFeatured);
-
-  // Products to show in main catalog section:
-  // If there are featured products, show regular ones here; if none are featured, show all.
   const displayCatalogProducts =
     featuredProducts.length > 0 && regularProducts.length > 0
       ? regularProducts
@@ -61,6 +68,7 @@ export default async function HomePage() {
   const customHeading = settings.hero_heading;
   const customSubheading = settings.hero_subheading;
   const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://premikeys.com").replace(/\/$/, "");
+
   const organizationJsonLd = {
     "@context": "https://schema.org",
     "@type": "Organization",
@@ -81,8 +89,35 @@ export default async function HomePage() {
     },
   };
 
+  const fulfillmentSteps = [
+    {
+      icon: MonitorCheck,
+      title: "Select your software edition",
+      description:
+        "Choose Windows 11, Microsoft Office, or security software and pick the exact edition or device count you need.",
+    },
+    {
+      icon: CreditCard,
+      title: "Transfer the exact order total",
+      description:
+        "Send payment through InstaPay, Vodafone Cash, or Bank Wire using the verified destination details at checkout.",
+    },
+    {
+      icon: Receipt,
+      title: "Upload your transfer receipt",
+      description:
+        "Attach a clear screenshot of your transfer confirmation. No forced account creation is required to place an order.",
+    },
+    {
+      icon: KeyRound,
+      title: "Receive your verified license key",
+      description:
+        "Our team confirms the transfer and unlocks your genuine activation key directly inside your order tracking portal.",
+    },
+  ];
+
   return (
-    <div className="space-y-20 sm:space-y-24 pb-16">
+    <div className="space-y-24 sm:space-y-28 pb-12">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: safeJsonLd(organizationJsonLd) }}
@@ -92,132 +127,159 @@ export default async function HomePage() {
         dangerouslySetInnerHTML={{ __html: safeJsonLd(websiteJsonLd) }}
       />
 
-      {/* HERO SECTION */}
-      <section className="relative min-h-[70vh] sm:min-h-[76vh] flex items-center justify-center overflow-hidden px-4 sm:px-6 lg:px-8 pt-8 pb-14">
-        {/* Subtle Architectural Grid & Ambient Glow - Lightweight on GPU */}
+      {/* HERO SECTION - Asymmetric Editorial Split */}
+      <section className="relative overflow-hidden border-b border-white/[0.08]">
         <div className="absolute inset-0 hero-grid-bg pointer-events-none" aria-hidden="true" />
-        <div
-          className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] sm:w-[740px] h-[320px] bg-gradient-to-tr from-blue-600/18 via-cyan-500/12 to-indigo-600/12 blur-[100px] rounded-full pointer-events-none"
-          aria-hidden="true"
-        />
 
-        <div className="max-w-5xl mx-auto w-full text-center relative z-10 space-y-6 sm:space-y-8">
-          {/* Trust Badge */}
-          <div className="animate-rise inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold bg-blue-500/10 text-cyan-200 border border-cyan-400/25 backdrop-blur-md shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-            <Sparkles className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-            <span className="line-clamp-1 sm:line-clamp-none">
-              Official PremiKeys Storefront • Verified Digital Licenses
-            </span>
-          </div>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24 lg:py-28 relative z-10">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+            {/* Left Editorial Column */}
+            <div className="lg:col-span-7 space-y-7">
+              <h1 className="animate-rise text-4xl sm:text-5xl lg:text-[3.75rem] font-bold text-white tracking-[-0.035em] leading-[1.06]">
+                {customHeading ? (
+                  customHeading
+                ) : (
+                  <>
+                    Genuine software licenses,{" "}
+                    <span className="text-zinc-400">verified and delivered.</span>
+                  </>
+                )}
+              </h1>
 
-          {/* Premium Headline */}
-          <h1
-            className="animate-rise text-4xl sm:text-6xl lg:text-[4.25rem] font-extrabold text-white tracking-[-0.03em] leading-[1.08]"
-            style={{ animationDelay: "50ms" }}
-          >
-            {customHeading ? (
-              customHeading
-            ) : (
-              <>
-                Genuine Digital Software &amp; Licenses,{" "}
-                <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-300 to-indigo-300">
-                  Verified Fast Fulfillment
+              <p
+                className="animate-rise text-base sm:text-lg text-zinc-400 max-w-xl leading-relaxed"
+                style={{ animationDelay: "60ms" }}
+              >
+                {customSubheading ||
+                  "Official activation keys for Windows 11, Microsoft Office, and professional software. Pay via InstaPay, Vodafone Cash, or Bank Wire with verified manual fulfillment and real-time order tracking."}
+              </p>
+
+              <div
+                className="animate-rise flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-1"
+                style={{ animationDelay: "110ms" }}
+              >
+                <Link
+                  href="/products"
+                  className="group min-h-[48px] px-7 rounded-lg font-semibold text-sm btn-ink inline-flex items-center justify-center gap-2"
+                >
+                  <span>Browse Catalog</span>
+                  <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+                </Link>
+
+                <Link
+                  href="/my-orders"
+                  className="min-h-[48px] px-7 rounded-lg font-medium text-sm btn-secondary inline-flex items-center justify-center gap-2"
+                >
+                  <span>Track an Order</span>
+                </Link>
+              </div>
+
+              {/* Clean Hairline Fact Strip */}
+              <div
+                className="animate-rise pt-6 border-t border-white/[0.08] flex flex-wrap items-center gap-x-6 gap-y-2.5 text-xs text-zinc-400"
+                style={{ animationDelay: "160ms" }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-zinc-300 shrink-0" aria-hidden="true" />
+                  <span>Direct publisher activation</span>
                 </span>
-              </>
-            )}
-          </h1>
-
-          {/* Subtitle */}
-          <p
-            className="animate-rise text-base sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed"
-            style={{ animationDelay: "100ms" }}
-          >
-            {customSubheading ||
-              "Upgrade your PC with 100% authentic activation keys for Windows 11, Microsoft Office, and digital subscriptions. Fast manual transfer verification and reliable order tracking."}
-          </p>
-
-          {/* Primary CTAs */}
-          <div
-            className="animate-rise flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-2"
-            style={{ animationDelay: "140ms" }}
-          >
-            <Link
-              href="/products"
-              className="group w-full sm:w-auto px-8 py-4 rounded-2xl font-bold text-sm text-white btn-primary flex items-center justify-center gap-2"
-            >
-              <Zap className="w-4 h-4 fill-current shrink-0" />
-              <span>Explore All Products</span>
-              <ArrowRight className="w-4 h-4 ml-0.5 transition-transform duration-200 group-hover:translate-x-0.5" />
-            </Link>
-
-            <Link
-              href="/my-orders"
-              className="w-full sm:w-auto px-8 py-4 rounded-2xl font-semibold text-sm text-slate-200 btn-secondary flex items-center justify-center gap-2"
-            >
-              <span>Track Your Order</span>
-            </Link>
-          </div>
-
-          {/* Value Highlights Bar */}
-          <div
-            className="animate-rise grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 pt-8 border-t border-white/10 max-w-3xl mx-auto text-left"
-            style={{ animationDelay: "190ms" }}
-          >
-            <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color] duration-200 hover:border-cyan-400/25 hover:bg-white/[0.04]">
-              <div className="flex items-center justify-between mb-1">
-                <div className="text-lg font-extrabold text-white tabular-nums">100%</div>
-                <ShieldCheck className="w-4 h-4 text-blue-400/80" aria-hidden="true" />
+                <span className="hidden sm:inline text-white/15" aria-hidden="true">|</span>
+                <span className="inline-flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                  <span>InstaPay &amp; Wallet verified</span>
+                </span>
+                <span className="hidden sm:inline text-white/15" aria-hidden="true">|</span>
+                <span className="inline-flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-zinc-300 shrink-0" aria-hidden="true" />
+                  <span>Zero hidden fees</span>
+                </span>
               </div>
-              <div className="text-xs text-slate-400">Genuine Licenses</div>
             </div>
-            <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color] duration-200 hover:border-cyan-400/25 hover:bg-white/[0.04]">
-              <div className="flex items-center justify-between mb-1">
-                <div className="text-lg font-extrabold text-cyan-400">Fast</div>
-                <Zap className="w-4 h-4 text-cyan-400/80" aria-hidden="true" />
+
+            {/* Right Column - Live Fulfillment Preview Surface */}
+            <div className="lg:col-span-5 animate-rise" style={{ animationDelay: "120ms" }}>
+              <div className="rounded-2xl bg-[#111114] border border-white/[0.1] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.9)] overflow-hidden">
+                {/* Panel Header */}
+                <div className="px-5 py-3.5 border-b border-white/[0.08] bg-[#141418] flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+                    <span className="text-xs font-mono font-medium text-zinc-300">
+                      Order Fulfillment Portal
+                    </span>
+                  </div>
+                  <span className="status-badge-done px-2.5 py-0.5 rounded-md text-[11px] font-semibold">
+                    Verified
+                  </span>
+                </div>
+
+                {/* Order Summary Content */}
+                <div className="p-5 sm:p-6 space-y-5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-xs text-zinc-500 font-medium">Licensed Software</p>
+                      <p className="text-base font-semibold text-white mt-0.5">
+                        Windows 11 Pro Retail
+                      </p>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Global Activation · 1 PC Lifetime
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono text-zinc-400 bg-white/[0.04] border border-white/[0.08] px-2.5 py-1 rounded-md shrink-0">
+                      #PK-8492
+                    </span>
+                  </div>
+
+                  {/* Key Release Box */}
+                  <div className="rounded-xl bg-[#09090b] border border-white/[0.08] p-4 space-y-2.5">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-zinc-400 font-medium">Released Activation Key</span>
+                      <span className="text-emerald-400 font-medium">Ready to activate</span>
+                    </div>
+                    <div className="font-mono text-sm sm:text-[15px] tracking-wider text-white select-all py-1">
+                      W269N-WFGWX-YVC9B-4J6C9-•••••
+                    </div>
+                  </div>
+
+                  {/* Verification Metadata */}
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div className="rounded-lg bg-[#16161a] border border-white/[0.06] px-3.5 py-2.5">
+                      <p className="text-[11px] text-zinc-500">Payment Method</p>
+                      <p className="text-xs font-medium text-zinc-200 mt-0.5">InstaPay Transfer</p>
+                    </div>
+                    <div className="rounded-lg bg-[#16161a] border border-white/[0.06] px-3.5 py-2.5">
+                      <p className="text-[11px] text-zinc-500">Fulfillment</p>
+                      <p className="text-xs font-medium text-zinc-200 mt-0.5">Portal + Email Guide</p>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className="text-xs text-slate-400">Manual Verification</div>
-            </div>
-            <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color] duration-200 hover:border-emerald-400/25 hover:bg-white/[0.04]">
-              <div className="flex items-center justify-between mb-1">
-                <div className="text-lg font-extrabold text-emerald-400">Verified</div>
-                <KeyRound className="w-4 h-4 text-emerald-400/80" aria-hidden="true" />
-              </div>
-              <div className="text-xs text-slate-400">Key Release</div>
-            </div>
-            <div className="p-3.5 sm:p-4 rounded-2xl bg-white/[0.025] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color] duration-200 hover:border-rose-400/25 hover:bg-white/[0.04]">
-              <div className="flex items-center justify-between mb-1">
-                <div className="text-lg font-extrabold text-rose-400 tabular-nums">0 Hidden</div>
-                <Lock className="w-4 h-4 text-rose-400/80" aria-hidden="true" />
-              </div>
-              <div className="text-xs text-slate-400">Extra Fees</div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* FEATURED PRODUCTS (Updates live when checkbox in admin dashboard is checked) */}
+      {/* FEATURED PRODUCTS */}
       {featuredProducts.length > 0 && (
         <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-            <div>
-              <div className="flex items-center gap-2 text-xs font-bold text-rose-400 uppercase tracking-widest">
-                <Flame className="w-4 h-4 fill-current" />
-                <span>Featured Licenses</span>
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-1">
-                Top Rated &amp; Recommended
+            <div className="space-y-1.5">
+              <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-[-0.025em]">
+                Featured Licenses
               </h2>
+              <p className="text-sm text-zinc-400">
+                Most requested operating systems, office suites, and professional keys.
+              </p>
             </div>
             <Link
               href="/products"
-              className="group inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 transition-[background-color,border-color,color,transform] duration-200 active:scale-[0.97]"
+              className="group inline-flex items-center gap-1.5 text-sm font-medium text-zinc-300 hover:text-white transition-colors shrink-0"
             >
-              <span>See All Products</span>
-              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+              <span>View all products</span>
+              <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {featuredProducts.map((product) => (
               <ProductCard
                 key={product.id}
@@ -240,29 +302,28 @@ export default async function HomePage() {
         </section>
       )}
 
-      {/* ALL PRODUCTS / STORE CATALOG SECTION */}
+      {/* SOFTWARE CATALOG */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-bold text-cyan-400 uppercase tracking-widest">
-              <Cpu className="w-4 h-4" />
-              <span>Available Products</span>
-            </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight mt-1">
-              Genuine Software Catalog
+          <div className="space-y-1.5">
+            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-[-0.025em]">
+              Software Catalog
             </h2>
+            <p className="text-sm text-zinc-400">
+              All currently available digital keys and software subscriptions.
+            </p>
           </div>
           <Link
             href="/products"
-            className="group inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-cyan-300 bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 transition-[background-color,border-color,color,transform] duration-200 active:scale-[0.97]"
+            className="group inline-flex items-center gap-1.5 text-sm font-medium text-zinc-300 hover:text-white transition-colors shrink-0"
           >
-            <span>See All Products</span>
-            <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5" />
+            <span>Browse full catalog</span>
+            <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
           </Link>
         </div>
 
         {displayCatalogProducts.length > 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
             {displayCatalogProducts.map((product) => (
               <ProductCard
                 key={product.id}
@@ -283,114 +344,90 @@ export default async function HomePage() {
             ))}
           </div>
         ) : (
-          <div className="glass-panel rounded-2xl p-12 text-center space-y-4">
-            <p className="text-slate-400 text-sm">No products available at the moment.</p>
-            <Link href="/products" className="btn-secondary px-6 py-2.5 rounded-xl text-xs font-semibold inline-block">
-              See All Products
+          <div className="rounded-xl bg-[#111114] border border-white/[0.08] p-12 text-center space-y-4">
+            <p className="text-zinc-400 text-sm">No products available right now.</p>
+            <Link
+              href="/products"
+              className="btn-secondary px-5 py-2.5 rounded-lg text-xs font-semibold inline-block"
+            >
+              Browse Catalog
             </Link>
           </div>
         )}
-
-        {/* Prominent "See All Products" Action Button */}
-        <div className="mt-12 text-center">
-          <Link
-            href="/products"
-            className="group inline-flex items-center gap-2.5 px-8 py-3.5 rounded-2xl text-sm font-bold text-white btn-primary"
-          >
-            <span>See All Products</span>
-            <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
-          </Link>
-        </div>
       </section>
 
-      {/* HOW ORDERING & MANUAL PAYMENT WORKS */}
+      {/* HOW VERIFICATION WORKS - Architectural Split Ledger */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="glass-panel rounded-3xl p-7 sm:p-12 relative overflow-hidden border border-blue-500/20">
-          <div className="max-w-2xl mb-10">
-            <span className="text-xs font-bold text-cyan-400 uppercase tracking-widest">
-              Simple 4-Step Process
-            </span>
-            <h2 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight mt-1.5">
-              How Ordering &amp; Manual Payment Works
+        <div className="border-t border-white/[0.08] pt-16 sm:pt-20 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+          <div className="lg:col-span-5 space-y-4">
+            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-[-0.025em] leading-tight">
+              How manual payment verification works
             </h2>
-            <p className="text-sm text-slate-300 mt-2.5 leading-relaxed">
-              We operate on verified manual payment transfers (InstaPay, Vodafone Cash, Bank Wire). Every order is verified by our team before software key release.
+            <p className="text-sm text-zinc-400 leading-relaxed max-w-md">
+              We support local Egyptian payment transfers including InstaPay, Vodafone Cash, and Bank Wire. Every transfer receipt is checked by our team before releasing your license key.
             </p>
+            <div className="pt-2">
+              <Link
+                href="/my-orders"
+                className="group inline-flex items-center gap-2 text-sm font-medium text-white hover:text-zinc-300 transition-colors"
+              >
+                <span>Check an existing order</span>
+                <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
+              </Link>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-5 sm:gap-6 relative">
-            {/* Step 1 */}
-            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] space-y-3 relative group hover:border-cyan-400/35 hover:bg-white/[0.05] transition-[border-color,background-color,transform] duration-200">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-base tabular-nums">
-                01
-              </div>
-              <h3 className="font-bold text-white text-base">Select Software License</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Choose your Windows, Office, or software product and click to view full details and options.
-              </p>
-            </div>
-
-            {/* Step 2 */}
-            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] space-y-3 relative group hover:border-cyan-400/35 hover:bg-white/[0.05] transition-[border-color,background-color,transform] duration-200">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-base tabular-nums">
-                02
-              </div>
-              <h3 className="font-bold text-white text-base">Transfer Total Amount</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Send the exact order amount via your preferred method (InstaPay, Vodafone Cash, or Bank).
-              </p>
-            </div>
-
-            {/* Step 3 */}
-            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] space-y-3 relative group hover:border-cyan-400/35 hover:bg-white/[0.05] transition-[border-color,background-color,transform] duration-200">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/20 text-cyan-300 font-mono font-bold flex items-center justify-center border border-blue-500/30 text-base tabular-nums">
-                03
-              </div>
-              <h3 className="font-bold text-white text-base">Upload Receipt Proof</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Take a clear screenshot of your transfer confirmation and upload it during checkout.
-              </p>
-            </div>
-
-            {/* Step 4 */}
-            <div className="p-6 rounded-2xl bg-white/[0.03] border border-white/[0.07] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] space-y-3 relative group hover:border-emerald-400/35 hover:bg-white/[0.05] transition-[border-color,background-color,transform] duration-200">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 font-mono font-bold flex items-center justify-center border border-emerald-500/30 text-base tabular-nums">
-                04
-              </div>
-              <h3 className="font-bold text-white text-base">Verified Key Release</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Our team reviews your payment and unlocks your genuine license key in your My Orders tracking portal.
-              </p>
-            </div>
+          <div className="lg:col-span-7 divide-y divide-white/[0.08] border-y border-white/[0.08]">
+            {fulfillmentSteps.map((step) => {
+              const Icon = step.icon;
+              return (
+                <div
+                  key={step.title}
+                  className="py-6 flex items-start gap-4 sm:gap-5"
+                >
+                  <div className="w-10 h-10 rounded-lg bg-[#111114] border border-white/[0.1] flex items-center justify-center text-zinc-200 shrink-0 mt-0.5">
+                    <Icon className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-base font-semibold text-white">
+                      {step.title}
+                    </h3>
+                    <p className="text-sm text-zinc-400 leading-relaxed">
+                      {step.description}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
 
-      {/* FINAL CALL TO ACTION */}
+      {/* CLOSING CTA BAND */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="relative rounded-3xl overflow-hidden bg-gradient-to-r from-blue-900/40 via-[#0a102b] to-indigo-950/40 border border-blue-500/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_25px_50px_-12px_rgba(0,0,0,0.6)] p-8 sm:p-14 text-center space-y-6">
-          <div className="max-w-2xl mx-auto space-y-3">
-            <h2 className="text-3xl sm:text-5xl font-extrabold text-white tracking-tight">
-              Ready to Activate Genuine Software?
+        <div className="rounded-2xl bg-[#111114] border border-white/[0.08] p-8 sm:p-12 flex flex-col lg:flex-row lg:items-center justify-between gap-8">
+          <div className="space-y-2 max-w-xl">
+            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-[-0.025em]">
+              Ready to activate genuine software?
             </h2>
-            <p className="text-slate-300 text-sm sm:text-base leading-relaxed">
-              Find genuine Windows 11 activations, Microsoft Office suites, and professional software licenses with verified manual InstaPay / Vodafone Cash payments.
+            <p className="text-sm text-zinc-400 leading-relaxed">
+              Explore verified Windows 11, Microsoft Office, and security keys with direct transfer confirmation and activation support.
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
             <Link
               href="/products"
-              className="group w-full sm:w-auto px-9 py-4 rounded-2xl font-bold text-sm text-white btn-primary inline-flex items-center justify-center gap-2"
+              className="group min-h-[46px] px-6 rounded-lg font-semibold text-sm btn-ink inline-flex items-center justify-center gap-2"
             >
-              <span>See All Products</span>
-              <ArrowRight className="w-4 h-4 transition-transform duration-200 group-hover:translate-x-0.5" />
+              <span>Explore Catalog</span>
+              <ArrowRight className="w-4 h-4 transition-transform duration-150 group-hover:translate-x-0.5" />
             </Link>
             <Link
               href="/faq"
-              className="w-full sm:w-auto px-8 py-4 rounded-2xl font-semibold text-sm text-slate-300 btn-secondary"
+              className="min-h-[46px] px-6 rounded-lg font-medium text-sm btn-secondary inline-flex items-center justify-center"
             >
-              Frequently Asked Questions
+              Read FAQ
             </Link>
           </div>
         </div>

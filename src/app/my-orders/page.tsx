@@ -34,6 +34,9 @@ function MyOrdersContent() {
 
   // Result state
   const [activeOrder, setActiveOrder] = useState<any | null>(null);
+  const [verificationContactInput, setVerificationContactInput] = useState("");
+  const [isVerifyingLicense, setIsVerifyingLicense] = useState(false);
+  const [licenseVerifyError, setLicenseVerifyError] = useState("");
 
   // Refund modal/form state
   const [showRefundModal, setShowRefundModal] = useState(false);
@@ -47,39 +50,65 @@ function MyOrdersContent() {
   const [copiedOrderNum, setCopiedOrderNum] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
 
-  const handleCopyOrderNumber = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedOrderNum(true);
-    setTimeout(() => setCopiedOrderNum(false), 2000);
+  const handleCopyOrderNumber = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedOrderNum(true);
+      setTimeout(() => setCopiedOrderNum(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
   };
 
-  const handleCopyKey = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(true);
-    setTimeout(() => setCopiedKey(false), 2000);
+  const handleCopyKey = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(true);
+      setTimeout(() => setCopiedKey(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
   };
 
-  const lookupByOrderNumber = async (numToSearch: string) => {
+  const lookupByOrderNumber = async (numToSearch: string, verificationContact?: string) => {
     if (!numToSearch.trim()) return;
-    setIsLoading(true);
-    setErrorMessage("");
-    setActiveOrder(null);
+    if (verificationContact) {
+      setIsVerifyingLicense(true);
+      setLicenseVerifyError("");
+    } else {
+      setIsLoading(true);
+      setErrorMessage("");
+      setActiveOrder(null);
+      setVerificationContactInput("");
+      setLicenseVerifyError("");
+    }
 
     try {
       const res = await fetch("/api/orders/lookup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderNumber: numToSearch.trim().toUpperCase() }),
+        body: JSON.stringify({
+          orderNumber: numToSearch.trim().toUpperCase(),
+          ...(verificationContact ? { verificationContact: verificationContact.trim() } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
         throw new Error(data.error || "Order not found. Please verify the order number.");
       }
       setActiveOrder(data.order);
+      if (verificationContact && !data.order.isVerifiedOwner) {
+        setLicenseVerifyError("That email or phone number does not match this order. Please double-check and try again.");
+      }
     } catch (err: any) {
-      setErrorMessage(err.message || "Failed to locate order.");
+      if (verificationContact) {
+        setLicenseVerifyError(err.message || "Verification failed.");
+      } else {
+        setErrorMessage(err.message || "Failed to locate order.");
+      }
     } finally {
       setIsLoading(false);
+      setIsVerifyingLicense(false);
     }
   };
 
@@ -125,26 +154,22 @@ function MyOrdersContent() {
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-10">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-14 space-y-10">
       {/* Title */}
       <div className="text-center space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-cyan-400 border border-blue-500/30">
-          <ShieldCheck className="w-3.5 h-3.5" />
-          Customer Self-Service Center
-        </span>
-        <h1 className="text-3xl sm:text-5xl font-black text-white font-mono">
-          Track Orders & Request Refunds
+        <h1 className="text-3xl sm:text-4xl font-bold text-white tracking-[-0.03em]">
+          Track Orders &amp; Request Refunds
         </h1>
-        <p className="text-slate-300 text-xs sm:text-sm max-w-xl mx-auto leading-relaxed">
-          Lookup your digital keys, view real-time administrative verification progress, and manage refund requests without creating an account.
+        <p className="text-zinc-400 text-sm max-w-xl mx-auto leading-relaxed">
+          Look up your digital keys, view real-time verification progress, and manage refund requests without creating an account.
         </p>
       </div>
 
       {/* Logged in User Callout */}
       {user && (
-        <div className="max-w-2xl mx-auto p-4 rounded-2xl bg-gradient-to-r from-blue-950/70 to-cyan-950/50 border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xl">
+        <div className="max-w-2xl mx-auto p-4 rounded-xl bg-[#111114] border border-white/[0.1] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-cyan-500/20 text-cyan-300 flex items-center justify-center shrink-0">
+            <div className="w-10 h-10 rounded-lg bg-[#18181b] border border-white/[0.08] text-zinc-200 flex items-center justify-center shrink-0">
               <KeyRound className="w-5 h-5" />
             </div>
             <div>
@@ -175,12 +200,13 @@ function MyOrdersContent() {
           className="space-y-4"
         >
           <div>
-            <label className="text-xs font-semibold text-slate-300 block mb-1.5">
+            <label htmlFor="order-number-lookup" className="text-xs font-semibold text-slate-300 block mb-1.5">
               Enter Your Order Number
             </label>
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
+                id="order-number-lookup"
                 type="text"
                 required
                 placeholder="e.g. #DN7K4P9X2"
@@ -314,6 +340,54 @@ function MyOrdersContent() {
           </div>
 
           {/* Customer Facing Note from Staff (Key delivery or notes!) */}
+          {activeOrder.requiresVerificationForLicense && !activeOrder.adminCustomerNote && (
+            <div className="p-5 rounded-2xl bg-blue-950/40 border border-cyan-400/30 space-y-3">
+              <div className="flex items-center gap-2 text-cyan-300 font-bold text-sm">
+                <KeyRound className="w-4 h-4 shrink-0" />
+                <span>Verify Ownership to Reveal Your Digital License Key</span>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                For your security, please confirm the email address ({activeOrder.customerEmailMasked}) or phone number ({activeOrder.customerPhoneMasked}) used when placing this order, or{" "}
+                <Link href="/login" className="text-cyan-300 underline underline-offset-2 hover:text-white">
+                  sign in to your account
+                </Link>
+                .
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (verificationContactInput.trim()) {
+                    lookupByOrderNumber(activeOrder.orderNumber, verificationContactInput);
+                  }
+                }}
+                className="flex flex-col sm:flex-row gap-2.5"
+              >
+                <input
+                  type="text"
+                  required
+                  aria-label="Order email or phone number"
+                  placeholder="Enter your order email or phone number"
+                  value={verificationContactInput}
+                  onChange={(e) => setVerificationContactInput(e.target.value)}
+                  className="flex-1 glass-input px-3.5 py-2.5 rounded-xl text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={isVerifyingLicense || !verificationContactInput.trim()}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold btn-primary disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {isVerifyingLicense ? "Verifying..." : "Reveal License Key"}
+                </button>
+              </form>
+              {licenseVerifyError && (
+                <p role="alert" className="text-xs text-rose-400 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{licenseVerifyError}</span>
+                </p>
+              )}
+            </div>
+          )}
+
           {activeOrder.adminCustomerNote && (
             <div className="p-5 rounded-2xl bg-cyan-950/40 border border-cyan-400/40 space-y-3 shadow-lg shadow-cyan-950/50">
               <div className="flex items-center justify-between">

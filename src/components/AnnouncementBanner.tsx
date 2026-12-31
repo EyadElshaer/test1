@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Sparkles } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 export default function AnnouncementBanner() {
@@ -20,17 +19,17 @@ export default function AnnouncementBanner() {
         setIsEnabled(enabled && Boolean(text));
         setBannerText(text);
       })
-      .catch(() => { });
+      .catch(() => {});
   }, []);
 
-    if (pathname.startsWith("/admin") || !isEnabled || !bannerText) {
-      return null;
-    }
-
-    return (
-      <div className="relative z-30 bg-gradient-to-r from-blue-900/90 via-indigo-900/90 to-blue-900/90 border-b border-blue-500/20 py-1.5 sm:py-2 px-3 sm:px-4 text-center text-[11px] sm:text-xs font-medium text-cyan-200 flex items-center justify-center gap-1.5 sm:gap-2 overflow-hidden shadow-inner leading-snug">
-        <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 shrink-0 animate-pulse" />
-        <span className="line-clamp-2 sm:line-clamp-none">{bannerText}</span>
-      </div>
-    );
+  if (pathname.startsWith("/admin") || !isEnabled || !bannerText) {
+    return null;
   }
+
+  return (
+    <div className="relative z-30 bg-[#111114] border-b border-white/[0.08] py-2 px-4 text-center text-xs font-medium text-zinc-300 flex items-center justify-center gap-2 leading-snug">
+      <span className="w-1.5 h-1.5 rounded-full bg-blue-500 shrink-0" aria-hidden="true" />
+      <span className="line-clamp-2 sm:line-clamp-none">{bannerText}</span>
+    </div>
+  );
+}
